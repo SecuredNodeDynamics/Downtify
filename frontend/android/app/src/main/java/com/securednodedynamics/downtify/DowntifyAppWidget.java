@@ -41,9 +41,9 @@ import java.util.concurrent.Executors;
 public class DowntifyAppWidget extends AppWidgetProvider {
 
     private static final int DEFAULT_BG = 0xFF191414;
-    private static final int COVER_SIZE_PX = 312;
-    private static final float COVER_RADIUS_DP = 12f;
-    private static final float CARD_RADIUS_DP = 16f;
+    private static final int COVER_SIZE_PX = 360;
+    private static final float COVER_RADIUS_DP = 14f;
+    private static final float CARD_RADIUS_DP = 20f;
 
     private static final ExecutorService COVER_EXEC =
         Executors.newSingleThreadExecutor();
@@ -164,8 +164,8 @@ public class DowntifyAppWidget extends AppWidgetProvider {
             context,
             bgColor,
             CARD_RADIUS_DP,
-            48,
-            24
+            480,
+            200
         );
         if (bg != null) {
             views.setImageViewBitmap(R.id.widget_bg, bg);
@@ -227,8 +227,8 @@ public class DowntifyAppWidget extends AppWidgetProvider {
                     context,
                     tint,
                     CARD_RADIUS_DP,
-                    48,
-                    24
+                    480,
+                    200
                 );
                 if (tintBg != null) {
                     coverViews.setImageViewBitmap(R.id.widget_bg, tintBg);
@@ -254,8 +254,8 @@ public class DowntifyAppWidget extends AppWidgetProvider {
             context,
             tint,
             CARD_RADIUS_DP,
-            48,
-            24
+            480,
+            200
         );
         if (tintBg != null) {
             views.setImageViewBitmap(R.id.widget_bg, tintBg);
@@ -414,24 +414,23 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         if (bitmap == null) return DEFAULT_BG;
         try {
             Palette palette = Palette.from(bitmap).clearFilters().generate();
-            int color = palette.getDarkMutedColor(
-                palette.getDarkVibrantColor(
-                    palette.getMutedColor(DEFAULT_BG)
-                )
-            );
-            return darken(color, 0.55f);
+            // Prefer a still-colorful dark tint (Spotify-like), not near-black.
+            int color = palette.getDarkVibrantColor(0);
+            if (color == 0) color = palette.getVibrantColor(0);
+            if (color == 0) color = palette.getMutedColor(0);
+            if (color == 0) color = palette.getDarkMutedColor(DEFAULT_BG);
+            return blendTowardBlack(color, 0.38f);
         } catch (Exception ignored) {
             return DEFAULT_BG;
         }
     }
 
-    private static int darken(int color, float factor) {
-        float f = Math.max(0f, Math.min(1f, factor));
-        int a = Color.alpha(color);
-        int r = Math.round(Color.red(color) * f);
-        int g = Math.round(Color.green(color) * f);
-        int b = Math.round(Color.blue(color) * f);
-        return Color.argb(a == 0 ? 255 : a, r, g, b);
+    private static int blendTowardBlack(int color, float amount) {
+        float t = Math.max(0f, Math.min(1f, amount));
+        int r = Math.round(Color.red(color) * (1f - t));
+        int g = Math.round(Color.green(color) * (1f - t));
+        int b = Math.round(Color.blue(color) * (1f - t));
+        return Color.rgb(r, g, b);
     }
 
     private static Bitmap roundCorners(
