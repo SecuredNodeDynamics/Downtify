@@ -5,10 +5,12 @@
     <string name="package_name">com.securednodedynamics.downtify</string>
     <string name="custom_url_scheme">com.securednodedynamics.downtify</string>
     <string name="widget_name">Downtify</string>
-    <string name="widget_description">Media controller with album art, title, and play controls.</string>
+    <string name="widget_description">Now playing with album art and playback controls.</string>
     <string name="widget_nothing_playing">Nothing playing</string>
     <string name="widget_cover_desc">Album cover</string>
+    <string name="widget_brand_desc">Downtify</string>
     <string name="widget_play">Play or pause</string>
     <string name="widget_next">Next track</string>
     <string name="widget_prev">Previous track</string>
 </resources>
+

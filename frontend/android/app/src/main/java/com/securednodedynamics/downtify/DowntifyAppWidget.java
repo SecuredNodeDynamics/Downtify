@@ -9,9 +9,21 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffXfermode;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.net.Uri;
 import android.os.Build;
+import android.support.v4.media.session.PlaybackStateCompat;
+import android.util.TypedValue;
+import android.view.KeyEvent;
 import android.widget.RemoteViews;
+import androidx.media.session.MediaButtonReceiver;
+import androidx.palette.graphics.Palette;
 import java.io.File;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -20,12 +32,18 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Home-screen media controller widget (now playing + prev / play-pause / next).
+ * Spotify-style now-playing home widget.
  *
- * Playback/metadata are pushed from the WebView via {@link WidgetBridgePlugin}.
- * Buttons enqueue actions that {@link MainActivity} delivers to JS.
+ * Metadata/cover are pushed from the WebView via {@link WidgetBridgePlugin}.
+ * Transport prefers a live WebView / Capgo media session so controls do not
+ * foreground the app; cold start still opens {@link MainActivity}.
  */
 public class DowntifyAppWidget extends AppWidgetProvider {
+
+    private static final int DEFAULT_BG = 0xFF191414;
+    private static final int COVER_SIZE_PX = 312;
+    private static final float COVER_RADIUS_DP = 12f;
+    private static final float CARD_RADIUS_DP = 16f;
 
     private static final ExecutorService COVER_EXEC =
         Executors.newSingleThreadExecutor();
@@ -58,9 +76,36 @@ public class DowntifyAppWidget extends AppWidgetProvider {
             WidgetSnapshot.ACTION_PREV.equals(action)
         ) {
             String cmd = "toggle";
-            if (WidgetSnapshot.ACTION_NEXT.equals(action)) cmd = "next";
-            if (WidgetSnapshot.ACTION_PREV.equals(action)) cmd = "prev";
+            long mediaAction = PlaybackStateCompat.ACTION_PLAY_PAUSE;
+            int keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+            if (WidgetSnapshot.ACTION_NEXT.equals(action)) {
+                cmd = "next";
+                mediaAction = PlaybackStateCompat.ACTION_SKIP_TO_NEXT;
+                keyCode = KeyEvent.KEYCODE_MEDIA_NEXT;
+            } else if (WidgetSnapshot.ACTION_PREV.equals(action)) {
+                cmd = "prev";
+                mediaAction = PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS;
+                keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+            }
+
             WidgetSnapshot.setPendingAction(context, cmd, "player");
+            if ("toggle".equals(cmd)) {
+                optimisticallyTogglePlaying(context);
+            }
+
+            // Prefer in-process JS so controls never steal focus like Spotify.
+            if (MainActivity.dispatchWidgetActionIfAlive(cmd, "player")) {
+                return;
+            }
+
+            // Capgo MediaSessionService may still be alive while the activity is not.
+            dispatchMediaButton(context, mediaAction, keyCode);
+
+            // If we already have now-playing state, avoid foregrounding the app.
+            // Tap artwork / empty area still opens the player when needed.
+            if (WidgetSnapshot.prefs(context).getBoolean("has_track", false)) {
+                return;
+            }
             openApp(context, "player");
             return;
         }
@@ -96,6 +141,7 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         boolean hasTrack = prefs.getBoolean("has_track", false);
         boolean hasCoverFile = prefs.getBoolean("has_cover_file", false);
         String coverUrl = prefs.getString("cover_url", "");
+        int bgColor = prefs.getInt("bg_color", DEFAULT_BG);
 
         RemoteViews views = new RemoteViews(
             context.getPackageName(),
@@ -114,9 +160,24 @@ public class DowntifyAppWidget extends AppWidgetProvider {
             playing ? R.drawable.ic_widget_pause : R.drawable.ic_widget_play
         );
 
+        Bitmap bg = roundedColorBitmap(
+            context,
+            bgColor,
+            CARD_RADIUS_DP,
+            48,
+            24
+        );
+        if (bg != null) {
+            views.setImageViewBitmap(R.id.widget_bg, bg);
+        }
+
         views.setOnClickPendingIntent(
             R.id.widget_root,
             openPending(context, "player", appWidgetId, 10)
+        );
+        views.setOnClickPendingIntent(
+            R.id.widget_cover,
+            openPending(context, "player", appWidgetId, 14)
         );
         views.setOnClickPendingIntent(
             R.id.widget_play,
@@ -133,14 +194,15 @@ public class DowntifyAppWidget extends AppWidgetProvider {
 
         Bitmap coverBitmap = null;
         if (hasCoverFile) {
-            coverBitmap = decodeCoverFile(WidgetSnapshot.coverFile(context));
+            coverBitmap = decodeCoverFile(context, WidgetSnapshot.coverFile(context));
         }
         if (coverBitmap != null) {
             views.setImageViewBitmap(R.id.widget_cover, coverBitmap);
+            applyPaletteBackground(context, manager, appWidgetId, views, coverBitmap);
         } else {
             views.setImageViewResource(R.id.widget_cover, R.mipmap.ic_launcher);
+            manager.updateAppWidget(appWidgetId, views);
         }
-        manager.updateAppWidget(appWidgetId, views);
 
         if (
             coverBitmap == null &&
@@ -149,18 +211,101 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         ) {
             final String url = coverUrl;
             COVER_EXEC.execute(() -> {
-                Bitmap bitmap = downloadCover(url);
+                Bitmap bitmap = downloadCover(context, url);
                 if (bitmap == null) return;
                 RemoteViews coverViews = new RemoteViews(
                     context.getPackageName(),
                     R.layout.widget_downtify
                 );
                 coverViews.setImageViewBitmap(R.id.widget_cover, bitmap);
+                int tint = extractBackgroundColor(bitmap);
+                WidgetSnapshot.prefs(context)
+                    .edit()
+                    .putInt("bg_color", tint)
+                    .apply();
+                Bitmap tintBg = roundedColorBitmap(
+                    context,
+                    tint,
+                    CARD_RADIUS_DP,
+                    48,
+                    24
+                );
+                if (tintBg != null) {
+                    coverViews.setImageViewBitmap(R.id.widget_bg, tintBg);
+                }
                 AppWidgetManager.getInstance(context).partiallyUpdateAppWidget(
                     appWidgetId,
                     coverViews
                 );
             });
+        }
+    }
+
+    private static void applyPaletteBackground(
+        Context context,
+        AppWidgetManager manager,
+        int appWidgetId,
+        RemoteViews views,
+        Bitmap coverBitmap
+    ) {
+        int tint = extractBackgroundColor(coverBitmap);
+        WidgetSnapshot.prefs(context).edit().putInt("bg_color", tint).apply();
+        Bitmap tintBg = roundedColorBitmap(
+            context,
+            tint,
+            CARD_RADIUS_DP,
+            48,
+            24
+        );
+        if (tintBg != null) {
+            views.setImageViewBitmap(R.id.widget_bg, tintBg);
+        }
+        manager.updateAppWidget(appWidgetId, views);
+    }
+
+    private static void optimisticallyTogglePlaying(Context context) {
+        SharedPreferences prefs = WidgetSnapshot.prefs(context);
+        boolean playing = prefs.getBoolean("playing", false);
+        prefs.edit().putBoolean("playing", !playing).apply();
+        requestUpdate(context);
+    }
+
+    private static void dispatchMediaButton(
+        Context context,
+        long playbackAction,
+        int keyCode
+    ) {
+        try {
+            PendingIntent pi = MediaButtonReceiver.buildMediaButtonPendingIntent(
+                context,
+                playbackAction
+            );
+            if (pi != null) {
+                pi.send();
+                return;
+            }
+        } catch (Exception ignored) {
+            // Fall through to key-event broadcast.
+        }
+
+        try {
+            Intent down = new Intent(Intent.ACTION_MEDIA_BUTTON);
+            down.setPackage(context.getPackageName());
+            down.putExtra(
+                Intent.EXTRA_KEY_EVENT,
+                new KeyEvent(KeyEvent.ACTION_DOWN, keyCode)
+            );
+            context.sendBroadcast(down);
+
+            Intent up = new Intent(Intent.ACTION_MEDIA_BUTTON);
+            up.setPackage(context.getPackageName());
+            up.putExtra(
+                Intent.EXTRA_KEY_EVENT,
+                new KeyEvent(KeyEvent.ACTION_UP, keyCode)
+            );
+            context.sendBroadcast(up);
+        } catch (Exception ignored) {
+            // Best-effort only; caller may cold-start the app.
         }
     }
 
@@ -220,18 +365,25 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         context.startActivity(launch);
     }
 
-    private static Bitmap decodeCoverFile(File file) {
+    private static Bitmap decodeCoverFile(Context context, File file) {
         if (file == null || !file.isFile()) return null;
         try {
             Bitmap raw = BitmapFactory.decodeFile(file.getAbsolutePath());
             if (raw == null) return null;
-            return Bitmap.createScaledBitmap(raw, 256, 256, true);
+            Bitmap scaled = Bitmap.createScaledBitmap(
+                raw,
+                COVER_SIZE_PX,
+                COVER_SIZE_PX,
+                true
+            );
+            if (scaled != raw) raw.recycle();
+            return roundCorners(context, scaled, COVER_RADIUS_DP);
         } catch (Exception ignored) {
             return null;
         }
     }
 
-    private static Bitmap downloadCover(String coverUrl) {
+    private static Bitmap downloadCover(Context context, String coverUrl) {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(coverUrl);
@@ -242,12 +394,100 @@ public class DowntifyAppWidget extends AppWidgetProvider {
             try (InputStream in = conn.getInputStream()) {
                 Bitmap raw = BitmapFactory.decodeStream(in);
                 if (raw == null) return null;
-                return Bitmap.createScaledBitmap(raw, 256, 256, true);
+                Bitmap scaled = Bitmap.createScaledBitmap(
+                    raw,
+                    COVER_SIZE_PX,
+                    COVER_SIZE_PX,
+                    true
+                );
+                if (scaled != raw) raw.recycle();
+                return roundCorners(context, scaled, COVER_RADIUS_DP);
             }
         } catch (Exception ignored) {
             return null;
         } finally {
             if (conn != null) conn.disconnect();
         }
+    }
+
+    private static int extractBackgroundColor(Bitmap bitmap) {
+        if (bitmap == null) return DEFAULT_BG;
+        try {
+            Palette palette = Palette.from(bitmap).clearFilters().generate();
+            int color = palette.getDarkMutedColor(
+                palette.getDarkVibrantColor(
+                    palette.getMutedColor(DEFAULT_BG)
+                )
+            );
+            return darken(color, 0.55f);
+        } catch (Exception ignored) {
+            return DEFAULT_BG;
+        }
+    }
+
+    private static int darken(int color, float factor) {
+        float f = Math.max(0f, Math.min(1f, factor));
+        int a = Color.alpha(color);
+        int r = Math.round(Color.red(color) * f);
+        int g = Math.round(Color.green(color) * f);
+        int b = Math.round(Color.blue(color) * f);
+        return Color.argb(a == 0 ? 255 : a, r, g, b);
+    }
+
+    private static Bitmap roundCorners(
+        Context context,
+        Bitmap source,
+        float radiusDp
+    ) {
+        if (source == null) return null;
+        float radius = TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            radiusDp,
+            context.getResources().getDisplayMetrics()
+        );
+        Bitmap output = Bitmap.createBitmap(
+            source.getWidth(),
+            source.getHeight(),
+            Bitmap.Config.ARGB_8888
+        );
+        Canvas canvas = new Canvas(output);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Rect rect = new Rect(0, 0, source.getWidth(), source.getHeight());
+        RectF rectF = new RectF(rect);
+        canvas.drawARGB(0, 0, 0, 0);
+        paint.setColor(Color.BLACK);
+        canvas.drawRoundRect(rectF, radius, radius, paint);
+        paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
+        canvas.drawBitmap(source, rect, rect, paint);
+        if (output != source) source.recycle();
+        return output;
+    }
+
+    private static Bitmap roundedColorBitmap(
+        Context context,
+        int color,
+        float radiusDp,
+        int widthDp,
+        int heightDp
+    ) {
+        float density = context.getResources().getDisplayMetrics().density;
+        int width = Math.max(1, Math.round(widthDp * density));
+        int height = Math.max(1, Math.round(heightDp * density));
+        float radius = radiusDp * density;
+        Bitmap bitmap = Bitmap.createBitmap(
+            width,
+            height,
+            Bitmap.Config.ARGB_8888
+        );
+        Canvas canvas = new Canvas(bitmap);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        paint.setColor(color | 0xFF000000);
+        canvas.drawRoundRect(
+            new RectF(0, 0, width, height),
+            radius,
+            radius,
+            paint
+        );
+        return bitmap;
     }
 }

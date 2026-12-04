@@ -4,13 +4,19 @@ icon: lucide/layout-dashboard
 
 # Android home-screen widget
 
-The Downtify APK includes a home-screen **media controller** widget:
+The Downtify APK includes a Spotify-style **now-playing** home-screen widget:
 
-- **Artwork** — album cover for the track currently playing in Downtify
-- **Now playing** — title and artist
+- **Artwork** — rounded album cover for the current track, with a card background tinted from the cover colors
+- **Metadata** — title and artist
 - **Controls** — previous / play-pause / next
 
-Tap the widget (outside the controls) to open the in-app player.
+There is no recommendation strip and no Search/Library shortcuts — the widget is a media controller only.
+
+## Behavior
+
+- Transport controls prefer the live in-app player (or Capgo media session) so they **do not bring Downtify to the foreground** while the app process is already running.
+- Tap the artwork or empty card area to open the in-app player.
+- If nothing is loaded yet, a control tap cold-starts Downtify so playback can begin.
 
 ## Add it
 
@@ -22,6 +28,6 @@ Open the app once and start playback so the widget can sync now-playing state an
 
 ## How it works
 
-While the app is running (or recently was), the WebView pushes now-playing metadata and a cached cover image to native storage via the `WidgetBridge` plugin. Control buttons open Downtify with a `downtify://open/player` deep link and queue a play/pause/skip action for the SPA.
+While the app is running (or recently was), the WebView pushes now-playing metadata and a cached cover image to native storage via the `WidgetBridge` plugin. The native widget renders rounded artwork, extracts a muted palette color for the card, and routes control taps to the SPA (or Capgo `MediaSession`) without forcing the UI forward.
 
-Playback controls require the in-app player; they are not a separate background media service on the phone widget (Android Auto still uses `DowntifyAutoService`).
+Playback still depends on the in-app player; this is not a separate phone media service (Android Auto continues to use `DowntifyAutoService`).
