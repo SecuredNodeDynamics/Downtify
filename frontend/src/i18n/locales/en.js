@@ -870,6 +870,18 @@ export default {
     cookiesStep2:
       'Import from that browser below — or upload a cookies.txt file from a browser extension.',
     cookiesStep3: 'Wait until status shows Signed in. Downtify keeps the session fresh after that.',
+    cookiesSyncTitle: 'Automatic sync (recommended)',
+    cookiesSyncHint:
+      'Family users never do this. On any PC that stays signed into YouTube, run Downtify’s cookie sync once an hour — it pushes a fresh session to this server. No cookies.txt exports.',
+    cookiesSyncStep1:
+      'On a home PC (not this Docker host), sign in to youtube.com in Chrome.',
+    cookiesSyncStep2:
+      'Install Downtify’s repo (or copy scripts/cookie_sync.py) and set your server URL plus admin password.',
+    cookiesSyncStep3:
+      'Schedule the command below (Task Scheduler or cron). Status here should become Signed in.',
+    cookiesSyncCommand:
+      'export DOWNTIFY_URL=https://YOUR-DOWNTIFY-HOST\nexport DOWNTIFY_ADMIN_USER=admin\nexport DOWNTIFY_ADMIN_PASSWORD=\'your-password\'\npython scripts/cookie_sync.py --browser chrome --once',
+    cookiesSyncCopy: 'Copy command',
     cookiesUpload: 'Upload file',
     cookiesReplace: 'Replace',
     cookiesImportFrom: 'Import from {browser}',
@@ -893,7 +905,7 @@ export default {
     cookiesStateUnknown: 'Not checked yet',
     cookiesBotCheck: 'bot check {when}',
     cookiesSignedOutHint:
-      'YouTube signed this session out. Import from your browser again, or upload a fresh cookies.txt from a private window (then close that window).',
+      'YouTube does not accept this session. On your computer: open a private window, sign in at youtube.com, export only youtube.com cookies (Netscape cookies.txt), close that private window, then tap Replace here. Do not keep using that Google account in another tab while Downtify holds the copy.',
     cookiesKeepAliveHint:
       'After you connect once, Downtify refreshes the session automatically so it does not go stale on its own.',
     cookiesReadOnlyHint:

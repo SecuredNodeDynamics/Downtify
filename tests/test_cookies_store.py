@@ -13,6 +13,8 @@ from downtify.cookies import (
     MAX_COOKIES_BYTES,
     CookiesStore,
     InvalidCookiesFile,
+    cookie_domain_allowed,
+    filter_netscape_cookies,
     validate_cookies,
 )
 from downtify.downloader import Downloader
@@ -61,13 +63,63 @@ def test_validate_rejects_oversized_file():
         validate_cookies(b'#\n' * MAX_COOKIES_BYTES)
 
 
-def test_validate_warns_when_no_youtube_cookies():
+def test_validate_rejects_when_no_youtube_cookies():
     content = (
         '.example.com\tTRUE\t/\tTRUE\t1800000000\tSID\tvalue\n'
     ).encode()
-    warnings = validate_cookies(content)
-    assert len(warnings) == 1
-    assert 'youtube.com' in warnings[0]
+    with pytest.raises(InvalidCookiesFile, match='youtube.com'):
+        validate_cookies(content)
+
+
+def test_cookie_domain_allowed_for_youtube_google():
+    assert cookie_domain_allowed('.youtube.com')
+    assert cookie_domain_allowed('www.youtube.com')
+    assert cookie_domain_allowed('.google.com')
+    assert cookie_domain_allowed('accounts.google.com')
+    assert cookie_domain_allowed('.youtu.be')
+    assert not cookie_domain_allowed('.zappos.com')
+    assert not cookie_domain_allowed('evil-youtube.com')
+
+
+def test_filter_netscape_cookies_keeps_only_useful_domains():
+    content = (
+        '# Netscape HTTP Cookie File\n'
+        '.zappos.com\tTRUE\t/\tFALSE\t1800000000\tfoo\tbar\n'
+        '.youtube.com\tTRUE\t/\tTRUE\t1800000000\tSID\tyt-session\n'
+        '#HttpOnly_.google.com\tTRUE\t/\tTRUE\t1800000000\tSAPISID\tg-session\n'
+        '.dribbble.com\tTRUE\t/\tFALSE\t1800000000\tx\t1\n'
+    ).encode()
+    filtered = filter_netscape_cookies(content)
+    text = filtered.decode('utf-8')
+    assert 'youtube.com' in text
+    assert 'google.com' in text
+    assert 'zappos.com' not in text
+    assert 'dribbble.com' not in text
+    assert 'yt-session' in text
+    assert '#HttpOnly_.google.com' in text
+
+
+def test_filter_netscape_cookies_rejects_unrelated_only():
+    content = (
+        '.zappos.com\tTRUE\t/\tFALSE\t1800000000\tfoo\tbar\n'
+    ).encode()
+    with pytest.raises(InvalidCookiesFile):
+        filter_netscape_cookies(content)
+
+
+def test_save_filters_full_browser_export(tmp_path, monkeypatch):
+    monkeypatch.delenv(ENV_VAR, raising=False)
+    store = _store(tmp_path)
+    content = (
+        '# Netscape HTTP Cookie File\n'
+        '.zappos.com\tTRUE\t/\tFALSE\t1800000000\tfoo\tbar\n'
+        + _COOKIE_LINE
+        + '\n'
+    ).encode()
+    store.save(content)
+    saved = store.path.read_text(encoding='utf-8')
+    assert 'youtube.com' in saved
+    assert 'zappos.com' not in saved
 
 
 # ── CookiesStore ─────────────────────────────────────────────────────────────
@@ -85,13 +137,14 @@ def test_save_then_status_reports_upload(tmp_path, monkeypatch):
     monkeypatch.delenv(ENV_VAR, raising=False)
     store = _store(tmp_path)
     assert store.save(VALID_COOKIES) == []
+    filtered = filter_netscape_cookies(VALID_COOKIES)
 
     status = store.status()
     assert status['configured'] is True
     assert status['source'] == 'upload'
     assert status['locked'] is False
-    assert status['size'] == len(VALID_COOKIES)
-    assert store.path.read_bytes() == VALID_COOKIES
+    assert status['size'] == len(filtered)
+    assert store.path.read_bytes() == filtered
 
 
 def test_save_replaces_previous_file(tmp_path, monkeypatch):
@@ -100,7 +153,7 @@ def test_save_replaces_previous_file(tmp_path, monkeypatch):
     store.save(VALID_COOKIES)
     replacement = VALID_COOKIES.replace(b'some-session-value', b'newer-value')
     store.save(replacement)
-    assert store.path.read_bytes() == replacement
+    assert store.path.read_bytes() == filter_netscape_cookies(replacement)
 
 
 def test_invalid_upload_leaves_previous_file_intact(tmp_path, monkeypatch):
@@ -109,7 +162,7 @@ def test_invalid_upload_leaves_previous_file_intact(tmp_path, monkeypatch):
     store.save(VALID_COOKIES)
     with pytest.raises(InvalidCookiesFile):
         store.save(b'not a cookie jar')
-    assert store.path.read_bytes() == VALID_COOKIES
+    assert store.path.read_bytes() == filter_netscape_cookies(VALID_COOKIES)
 
 
 def test_delete_removes_file(tmp_path, monkeypatch):
@@ -262,7 +315,7 @@ def test_endpoint_upload_replaces_writable_env_path(tmp_path, monkeypatch):
     assert uploaded['locked'] is True
     assert uploaded['replaceable'] is True
     assert uploaded['configured'] is True
-    assert env_file.read_bytes() == replacement
+    assert env_file.read_bytes() == filter_netscape_cookies(replacement)
 
 
 def test_endpoint_import_browser_saves_jar(tmp_path, monkeypatch):
@@ -285,7 +338,7 @@ def test_endpoint_import_browser_saves_jar(tmp_path, monkeypatch):
     assert result['configured'] is True
     assert result['source'] == 'upload'
     assert store is not None
-    assert store.path.read_bytes() == VALID_COOKIES
+    assert store.path.read_bytes() == filter_netscape_cookies(VALID_COOKIES)
 
 
 def test_endpoint_delete_blocked_while_env_var_set(tmp_path, monkeypatch):
@@ -311,7 +364,9 @@ def test_status_reports_replaceable_and_browser_import(tmp_path, monkeypatch):
     assert status['browser_import']['browsers'] == ['chrome']
 
 
-def test_endpoint_reports_warnings_from_upload(tmp_path, monkeypatch):
+def test_endpoint_rejects_upload_without_youtube_domains(
+    tmp_path, monkeypatch
+):
     monkeypatch.delenv(ENV_VAR, raising=False)
     monkeypatch.setattr(api.state, 'cookies_store', _store(tmp_path))
     monkeypatch.setattr(
@@ -320,6 +375,7 @@ def test_endpoint_reports_warnings_from_upload(tmp_path, monkeypatch):
     content = (
         '.example.com\tTRUE\t/\tTRUE\t1800000000\tSID\tvalue\n'
     ).encode()
-    result = asyncio.run(api.upload_cookies_endpoint(_FakeRequest(content)))
-    assert result['configured'] is True
-    assert len(result['warnings']) == 1
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(api.upload_cookies_endpoint(_FakeRequest(content)))
+    assert exc.value.status_code == 400
+    assert 'youtube.com' in str(exc.value.detail)

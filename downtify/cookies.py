@@ -33,7 +33,7 @@ MAX_COOKIES_BYTES = 2 * 1024 * 1024
 #: Netscape cookie lines have exactly these 7 tab-separated fields.
 _NETSCAPE_FIELD_COUNT = 7
 
-_USEFUL_DOMAINS = ('youtube.com', 'google.com')
+_USEFUL_DOMAINS = ('youtube.com', 'google.com', 'youtu.be')
 
 #: Browsers the import endpoint accepts (yt-dlp names).
 SUPPORTED_BROWSERS = ('chrome', 'chromium', 'firefox', 'edge', 'brave', 'opera')
@@ -118,6 +118,69 @@ def _cookie_lines(text: str) -> list[list[str]]:
     return records
 
 
+def cookie_domain_allowed(domain: str) -> bool:
+    """True when *domain* belongs to YouTube or Google session cookies."""
+
+    host = (domain or '').lstrip('.').lower()
+    if not host:
+        return False
+    return any(
+        host == useful or host.endswith('.' + useful)
+        for useful in _USEFUL_DOMAINS
+    )
+
+
+def filter_netscape_cookies(content: bytes) -> bytes:
+    """Keep only YouTube / Google cookies from a Netscape jar.
+
+    Full-browser exports (shopping sites, etc.) confuse keep-alive and
+    bloat the store; yt-dlp only needs the Google session for YouTube.
+    """
+
+    if not content.strip():
+        raise InvalidCookiesFile('The file is empty.')
+    try:
+        text = content.decode('utf-8')
+    except UnicodeDecodeError as exc:
+        raise InvalidCookiesFile(
+            'The file is not UTF-8 text. Export it as a Netscape '
+            'cookies.txt, not as a binary or spreadsheet file.'
+        ) from exc
+
+    kept: list[str] = [
+        '# Netscape HTTP Cookie File',
+        '# Filtered to youtube.com / google.com by Downtify',
+        '',
+    ]
+    useful = 0
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        working = line
+        httponly = False
+        if working.startswith('#HttpOnly_'):
+            httponly = True
+            working = working[len('#HttpOnly_') :]
+        elif working.startswith('#'):
+            continue
+        fields = working.split('\t')
+        if len(fields) != _NETSCAPE_FIELD_COUNT:
+            continue
+        if not cookie_domain_allowed(fields[0]):
+            continue
+        useful += 1
+        kept.append(('#HttpOnly_' if httponly else '') + working)
+
+    if useful == 0:
+        raise InvalidCookiesFile(
+            'No youtube.com or google.com cookies found. Sign in to '
+            'YouTube in the browser (or export from a youtube.com tab) '
+            'and try again.'
+        )
+    return ('\n'.join(kept) + '\n').encode('utf-8')
+
+
 def validate_cookies(content: bytes) -> list[str]:
     """Validate an uploaded cookie jar, returning non-fatal warnings.
 
@@ -150,19 +213,16 @@ def validate_cookies(content: bytes) -> list[str]:
             'extension such as "Get cookies.txt LOCALLY" to export it.'
         )
 
-    warnings: list[str] = []
     domains = {fields[0].lstrip('.').lower() for fields in records}
-    if not any(
-        domain.endswith(useful)
-        for domain in domains
-        for useful in _USEFUL_DOMAINS
-    ):
-        warnings.append(
-            'No youtube.com or google.com cookies found in this file. '
-            'Export it from a tab logged into YouTube, otherwise it '
-            "won't help with age-restricted tracks."
+    if not any(cookie_domain_allowed(domain) for domain in domains):
+        raise InvalidCookiesFile(
+            'No youtube.com or google.com cookies found. Sign in to '
+            'YouTube in the browser (or export from a youtube.com tab) '
+            'and try again.'
         )
-    return warnings
+    # Reserved for soft advisories (e.g. mostly-expired jars). Domain
+    # filtering is hard-fail above + in filter_netscape_cookies.
+    return []
 
 
 def load_jar(path: Path | str) -> dict[CookieKey, Cookie]:
@@ -383,9 +443,8 @@ def import_cookies_from_browser(browser: str) -> bytes:
             with contextlib.suppress(OSError):
                 tmp_path.unlink()
 
-    # validate_cookies raises if the jar is empty / not Netscape.
-    validate_cookies(content)
-    return content
+    # Drop unrelated browser cookies; validate after filtering.
+    return filter_netscape_cookies(content)
 
 
 class CookiesStore:
@@ -506,6 +565,9 @@ class CookiesStore:
         """
 
         warnings = validate_cookies(content)
+        # Prefer a YouTube/Google-only jar even when the upload was a
+        # full-browser export (common with cookie extensions).
+        content = filter_netscape_cookies(content)
         target = self.write_path()
         target.parent.mkdir(parents=True, exist_ok=True)
         # Write-then-replace so a failed write can't leave a truncated

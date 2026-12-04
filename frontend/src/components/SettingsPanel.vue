@@ -612,14 +612,51 @@
             </div>
             <span
               v-if="cookiesStatus.configured"
-              class="shrink-0 badge badge-sm badge-soft"
+              class="shrink-0 badge badge-sm"
+              :class="cookiesHeaderBadge.badgeClass"
             >
-              {{ t('settings.cookiesOn') }}
+              {{ cookiesHeaderBadge.label }}
             </span>
           </div>
 
           <div
             v-if="
+              !cookiesBrowserImportAvailable &&
+              (!cookiesStatus.configured ||
+                cookiesStatus.health?.state === 'signed_out' ||
+                cookiesStatus.health?.state === 'no_account')
+            "
+            class="mb-2 rounded-xl border border-primary/25 bg-primary/5 px-3 py-2.5"
+          >
+            <p
+              class="text-[11px] font-semibold uppercase tracking-wider text-primary/80"
+            >
+              {{ t('settings.cookiesSyncTitle') }}
+            </p>
+            <p class="mt-1 text-[11px] text-base-content/55 text-pretty">
+              {{ t('settings.cookiesSyncHint') }}
+            </p>
+            <ol
+              class="mt-1.5 list-decimal space-y-1 pl-4 text-[11px] text-base-content/55 text-pretty"
+            >
+              <li>{{ t('settings.cookiesSyncStep1') }}</li>
+              <li>{{ t('settings.cookiesSyncStep2') }}</li>
+              <li>{{ t('settings.cookiesSyncStep3') }}</li>
+            </ol>
+            <pre
+              class="mt-2 overflow-x-auto rounded-lg border border-white/10 bg-base-100/80 p-2 font-mono text-[10px] leading-relaxed text-base-content/70 whitespace-pre-wrap"
+            >{{ t('settings.cookiesSyncCommand') }}</pre>
+            <button
+              type="button"
+              class="btn btn-ghost btn-xs mt-1"
+              @click="onCookiesSyncCopy"
+            >
+              {{ t('settings.cookiesSyncCopy') }}
+            </button>
+          </div>
+
+          <div
+            v-else-if="
               !cookiesStatus.configured ||
               cookiesStatus.health?.state === 'signed_out'
             "
@@ -2700,6 +2737,17 @@ const cookiesHealth = computed(() => {
   }
 })
 
+// Top badge mirrors health so a dead session is never labeled "Connected".
+const cookiesHeaderBadge = computed(() => {
+  if (!cookiesStatus.value?.configured) {
+    return { badgeClass: 'badge-soft', label: t('settings.cookiesOn') }
+  }
+  return {
+    badgeClass: cookiesHealth.value.badgeClass,
+    label: cookiesHealth.value.label,
+  }
+})
+
 async function onCookiesPick(event) {
   const file = event.target.files?.[0]
   event.target.value = ''
@@ -2715,6 +2763,15 @@ function cookiesBrowserLabel(browser) {
 
 async function onCookiesImport(browser) {
   await cookies.importFromBrowser(browser)
+}
+
+async function onCookiesSyncCopy() {
+  const text = t('settings.cookiesSyncCommand')
+  try {
+    await navigator.clipboard.writeText(text)
+  } catch {
+    // Clipboard may be blocked; the command stays visible to copy manually.
+  }
 }
 
 async function onCookiesRemove() {
