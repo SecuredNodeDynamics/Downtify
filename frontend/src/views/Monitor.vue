@@ -418,7 +418,7 @@
                     : 'border-white/10'
               "
             >
-              <div class="flex gap-3 min-w-0 overflow-hidden">
+              <div class="flex gap-3 min-w-0">
                 <label
                   class="flex h-20 w-8 shrink-0 items-start justify-center pt-1"
                 >
@@ -434,7 +434,7 @@
                   :src="coverForItem(pl).src"
                   :fallbacks="coverForItem(pl).fallbacks"
                   :alt="pl.name"
-                  img-class="monitor-card-cover h-20 w-20 rounded-2xl object-cover border border-white/10 bg-base-100/60"
+                  img-class="monitor-card-cover h-20 w-20 shrink-0 rounded-2xl object-cover border border-white/10 bg-base-100/60"
                 >
                   <template #fallback>
                     <Icon
@@ -1311,14 +1311,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .monitor-view {
   @apply flex min-h-0 flex-col overflow-hidden;
-  height: calc(
-    100dvh - var(--app-header-height) - var(--app-safe-top) -
-      var(--app-bottom-nav-height) - var(--app-safe-bottom)
-  );
-  max-height: calc(
-    100dvh - var(--app-header-height) - var(--app-safe-top) -
-      var(--app-bottom-nav-height) - var(--app-safe-bottom)
-  );
+  height: var(--app-view-height);
+  max-height: var(--app-view-height);
 }
 
 .monitor-page {
@@ -1332,8 +1326,14 @@ onBeforeUnmount(() => {
 }
 
 .monitor-card {
-  @apply min-w-0 overflow-hidden;
+  @apply min-w-0;
   min-height: 12.25rem;
+}
+
+.monitor-card :deep(.monitor-card-cover) {
+  flex-shrink: 0;
+  height: 5rem;
+  width: 5rem;
 }
 
 .monitor-list-panel {
@@ -1355,7 +1355,8 @@ onBeforeUnmount(() => {
 }
 
 .monitor-card-grid {
-  @apply grid min-w-0 grid-cols-1 gap-3;
+  @apply grid min-w-0 gap-3;
+  grid-template-columns: repeat(auto-fill, minmax(18.5rem, 1fr));
 }
 
 .monitor-target-search {
@@ -1408,36 +1409,30 @@ onBeforeUnmount(() => {
   }
 
   .monitor-card {
-    min-height: 10.25rem;
-    padding: 0.625rem;
+    min-height: 11.5rem;
+    padding: 0.75rem;
   }
 
   .monitor-card :deep(.monitor-card-cover) {
-    height: 4.25rem;
-    width: 4.25rem;
-    border-radius: 0.875rem;
+    height: 5rem;
+    width: 5rem;
+    border-radius: 1rem;
   }
 
   .monitor-card .monitor-action-btn,
   .monitor-card .select {
-    height: 2.25rem;
+    height: 2.5rem;
   }
 
   .monitor-card .btn {
-    height: 2.25rem;
-    min-height: 2.25rem;
+    height: 2.5rem;
+    min-height: 2.5rem;
     padding-left: 0.75rem;
     padding-right: 0.75rem;
   }
 
   .monitor-info {
     @apply hidden;
-  }
-}
-
-@media (min-width: 720px) {
-  .monitor-card-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1485,23 +1480,23 @@ onBeforeUnmount(() => {
   }
 
   .monitor-card {
-    min-height: 8.9rem;
+    min-height: 11rem;
   }
 
   .monitor-card :deep(.monitor-card-cover) {
-    height: 4rem;
-    width: 4rem;
-    border-radius: 0.875rem;
+    height: 5rem;
+    width: 5rem;
+    border-radius: 1rem;
   }
 
   .monitor-card .monitor-action-btn,
   .monitor-card .select {
-    height: 2.25rem;
+    height: 2.5rem;
   }
 
   .monitor-card .btn {
-    height: 2.25rem;
-    min-height: 2.25rem;
+    height: 2.5rem;
+    min-height: 2.5rem;
     padding-left: 0.75rem;
     padding-right: 0.75rem;
   }

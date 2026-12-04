@@ -38,32 +38,34 @@
         <li
           v-for="album in albums"
           :key="album.browse_id || album.name"
-          class="surface flex items-center gap-3 rounded-2xl p-3 sm:p-4"
+          class="surface flex flex-col gap-3 rounded-2xl p-3 sm:flex-row sm:items-center sm:p-4"
         >
-          <div class="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl">
-            <CoverImage
-              v-if="album.cover_url"
-              :src="coverSrc(album.cover_url)"
-              :alt="album.name"
-              img-class="h-full w-full object-cover"
-            />
-            <div
-              v-else
-              class="flex h-full w-full items-center justify-center bg-base-content/10"
-            >
-              <Icon icon="clarity:album-line" class="h-6 w-6" />
+          <div class="flex min-w-0 flex-1 items-center gap-3">
+            <div class="relative h-14 w-14 shrink-0 overflow-hidden rounded-xl">
+              <CoverImage
+                v-if="album.cover_url"
+                :src="coverSrc(album.cover_url)"
+                :alt="album.name"
+                img-class="h-full w-full shrink-0 object-cover"
+              />
+              <div
+                v-else
+                class="flex h-full w-full items-center justify-center bg-base-content/10"
+              >
+                <Icon icon="clarity:album-line" class="h-6 w-6" />
+              </div>
             </div>
-          </div>
-          <div class="min-w-0 flex-1">
-            <p class="truncate font-semibold">{{ album.name }}</p>
-            <p class="truncate text-xs text-base-content/55">
-              {{ albumMeta(album) }}
-            </p>
+            <div class="min-w-0 flex-1">
+              <p class="truncate font-semibold">{{ album.name }}</p>
+              <p class="truncate text-xs text-base-content/55">
+                {{ albumMeta(album) }}
+              </p>
+            </div>
           </div>
           <button
             v-if="albumStatus(album).kind === 'owned'"
             type="button"
-            class="btn btn-sm rounded-full"
+            class="btn btn-sm w-full rounded-full sm:w-auto"
             @click="viewAlbum(album)"
           >
             {{ t('search.viewAlbum') }}
@@ -71,7 +73,7 @@
           <button
             v-else
             type="button"
-            class="btn btn-primary btn-sm rounded-full"
+            class="btn btn-primary btn-sm w-full rounded-full sm:w-auto"
             :disabled="isQueued(album)"
             @click="downloadAlbum(album)"
           >

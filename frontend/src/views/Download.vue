@@ -17,13 +17,7 @@ onMounted(() => window.scroll(0, 0))
 <style scoped>
 .queue-view {
   @apply flex min-h-0 flex-col overflow-hidden;
-  height: calc(
-    100dvh - var(--app-header-height) - var(--app-safe-top) -
-      var(--app-bottom-nav-height) - var(--app-safe-bottom)
-  );
-  max-height: calc(
-    100dvh - var(--app-header-height) - var(--app-safe-top) -
-      var(--app-bottom-nav-height) - var(--app-safe-bottom)
-  );
+  height: var(--app-view-height);
+  max-height: var(--app-view-height);
 }
 </style>

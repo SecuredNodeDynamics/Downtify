@@ -1863,20 +1863,14 @@ onUnmounted(() => {
 <style scoped>
 .library-view {
   @apply flex min-h-0 flex-col overflow-hidden;
-  height: calc(
-    100dvh - var(--app-header-height) - var(--app-safe-top) -
-      var(--app-bottom-nav-height) - var(--app-safe-bottom)
-  );
-  max-height: calc(
-    100dvh - var(--app-header-height) - var(--app-safe-top) -
-      var(--app-bottom-nav-height) - var(--app-safe-bottom)
-  );
+  height: var(--app-view-height);
+  max-height: var(--app-view-height);
 }
 
 @media (min-width: 1024px) {
   .library-view {
-    height: 100dvh;
-    max-height: 100dvh;
+    height: var(--app-view-height);
+    max-height: var(--app-view-height);
     overflow: hidden;
   }
 
@@ -1902,7 +1896,8 @@ onUnmounted(() => {
 }
 
 .library-tab-btn {
-  @apply min-w-0 flex-1 truncate rounded-full px-2 py-2 text-center text-xs font-medium transition-colors sm:px-3 sm:text-sm;
+  @apply min-w-0 flex-1 truncate rounded-full px-2 py-2.5 text-center text-xs font-medium transition-colors sm:px-3 sm:text-sm;
+  font-size: clamp(0.75rem, 2.6vw, 0.875rem);
 }
 
 .library-tab-btn-active {
@@ -1926,7 +1921,7 @@ onUnmounted(() => {
 }
 
 .library-drill-toolbar {
-  @apply flex w-full flex-nowrap items-center justify-between gap-2;
+  @apply flex w-full flex-wrap items-center justify-between gap-2;
 }
 
 .library-drill-back {
@@ -1977,7 +1972,7 @@ onUnmounted(() => {
 
 .library-browse-grid {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(9.75rem, 1fr));
   gap: 0.75rem;
 }
 
@@ -2005,18 +2000,6 @@ onUnmounted(() => {
   min-height: 0;
 }
 
-@media (min-width: 640px) {
-  .library-browse-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 1024px) {
-  .library-browse-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
 .library-browse-card {
   @apply flex h-full w-full cursor-pointer flex-col overflow-hidden rounded-2xl border border-white/10 bg-white/5 text-left transition-colors hover:border-primary/25 hover:bg-white/[0.07] active:bg-white/10;
 }
@@ -2030,11 +2013,11 @@ onUnmounted(() => {
 }
 
 .library-browse-card-play {
-  @apply absolute bottom-2 right-2 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-primary text-primary-content shadow-glow-sm transition-transform active:scale-95;
+  @apply absolute bottom-2 right-2 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-primary text-primary-content shadow-glow-sm transition-transform active:scale-95;
 }
 
 .library-browse-card-body {
-  @apply box-border flex h-[5.75rem] shrink-0 flex-col justify-center overflow-hidden p-2.5;
+  @apply box-border flex min-h-[5.75rem] shrink-0 flex-col justify-center overflow-hidden p-2.5;
 }
 
 .library-browse-card-title {

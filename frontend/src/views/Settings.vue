@@ -1,5 +1,5 @@
 <template>
-  <div class="min-h-0 overflow-x-hidden pb-24 lg:pb-8">
+  <div class="min-h-0 overflow-x-hidden lg:pb-8">
     <Navbar />
 
     <div

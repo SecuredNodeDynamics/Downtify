@@ -1725,7 +1725,7 @@
 
     <div
       v-if="albumArtistModalOpen"
-      class="fixed inset-0 z-40 flex items-end justify-center bg-black/60 p-4 sm:items-center"
+      class="fixed inset-0 z-[1200] flex items-end justify-center bg-black/60 p-4 pb-[calc(var(--app-chrome-bottom)+1rem)] sm:items-center sm:pb-4"
       @click.self="closeAlbumArtistModal"
     >
       <div
@@ -1818,7 +1818,7 @@
 
     <div
       v-if="artistImagePickerOpen"
-      class="fixed inset-0 z-50 flex items-end justify-center bg-black/60 p-4 sm:items-center"
+      class="fixed inset-0 z-[1200] flex items-end justify-center bg-black/60 p-4 pb-[calc(var(--app-chrome-bottom)+1rem)] sm:items-center sm:pb-4"
       @click.self="closeArtistImagePicker"
     >
       <div
@@ -4327,8 +4327,8 @@ async function syncJellyfinAfterImageRepairs(repairedCount) {
 }
 
 .metadata-tab-btn {
-  @apply inline-flex min-w-0 flex-1 items-center justify-center whitespace-nowrap rounded-full px-1 py-2 font-medium transition-colors sm:flex-none sm:px-4 sm:text-sm;
-  font-size: clamp(0.5rem, 2.45vw, 0.875rem);
+  @apply inline-flex min-w-0 flex-1 items-center justify-center whitespace-nowrap rounded-full px-1.5 py-2.5 font-medium transition-colors sm:flex-none sm:px-4 sm:text-sm;
+  font-size: clamp(0.75rem, 2.45vw, 0.875rem);
 }
 
 .metadata-tab-btn > :deep(svg) {
@@ -4445,7 +4445,8 @@ async function syncJellyfinAfterImageRepairs(repairedCount) {
 }
 
 .metadata-stat-grid {
-  @apply mb-5 grid min-w-0 max-w-full grid-cols-3 gap-2 sm:gap-3;
+  @apply mb-5 grid min-w-0 max-w-full gap-2 sm:gap-3;
+  grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr));
 }
 
 .metadata-stat-card {

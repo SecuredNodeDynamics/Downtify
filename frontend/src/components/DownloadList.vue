@@ -1406,8 +1406,8 @@ onUnmounted(() => {
 }
 
 .queue-tab-btn {
-  @apply flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-full px-1 py-2 text-center font-medium transition-colors sm:gap-1.5 sm:px-4 sm:text-sm;
-  font-size: clamp(0.625rem, 2.75vw, 0.875rem);
+  @apply flex min-w-0 flex-1 items-center justify-center gap-1 whitespace-nowrap rounded-full px-1.5 py-2.5 text-center font-medium transition-colors sm:gap-1.5 sm:px-4 sm:text-sm;
+  font-size: clamp(0.75rem, 2.75vw, 0.875rem);
 }
 
 .queue-tab-btn-active {

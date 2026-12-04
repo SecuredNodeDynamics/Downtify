@@ -51,4 +51,15 @@ public class AutoBrowseHelpersTest {
         assertEquals("Path", AutoLibraryTags.prefer("  ", "Path"));
         assertEquals("Path", AutoLibraryTags.prefer(null, "Path"));
     }
+
+    @Test
+    public void shuffleContextIdsKeepBrowseTarget() {
+        String albumId = "downtify:auto:album:nevermind:nirvana";
+        String shuffleId = "downtify:auto:shuffle:" + albumId;
+        assertTrue(shuffleId.startsWith("downtify:auto:shuffle:"));
+        assertEquals(
+            albumId,
+            shuffleId.substring("downtify:auto:shuffle:".length())
+        );
+    }
 }

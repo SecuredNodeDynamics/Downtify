@@ -4,6 +4,7 @@
       v-show="imageReady && displaySrc && !failed"
       :src="displaySrc"
       :alt="alt"
+      class="shrink-0"
       :class="imgClass"
       referrerpolicy="no-referrer"
       :loading="imageLoading"
@@ -14,8 +15,8 @@
     <div
       ref="rootRef"
       v-show="!imageReady || !displaySrc || failed"
+      class="flex shrink-0 items-center justify-center"
       :class="imgClass"
-      class="flex items-center justify-center"
     >
       <slot name="fallback" />
     </div>

@@ -2885,14 +2885,8 @@ onUnmounted(() => {
 
 @media (max-width: 1023px) {
   .player-view {
-    height: calc(
-      100dvh - var(--app-header-height) - var(--app-safe-top) -
-        var(--app-bottom-nav-height) - var(--app-safe-bottom)
-    );
-    max-height: calc(
-      100dvh - var(--app-header-height) - var(--app-safe-top) -
-        var(--app-bottom-nav-height) - var(--app-safe-bottom)
-    );
+    height: var(--app-view-height);
+    max-height: var(--app-view-height);
     overflow: hidden;
   }
 
@@ -2948,8 +2942,8 @@ onUnmounted(() => {
   }
 
   .player-cover-frame {
-    width: min(28vw, 6.5rem);
-    height: min(28vw, 6.5rem);
+    width: min(42vw, 12rem);
+    height: min(42vw, 12rem);
   }
 
   .player-queue-list {
@@ -2976,6 +2970,13 @@ onUnmounted(() => {
 
   .player-details::-webkit-scrollbar {
     display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .player-cover-frame {
+    width: min(36vw, 8.5rem);
+    height: min(36vw, 8.5rem);
   }
 }
 
@@ -3366,7 +3367,7 @@ onUnmounted(() => {
 }
 
 .artist-modal-backdrop {
-  @apply fixed inset-0 z-[70] flex items-end justify-center bg-black/70 sm:items-center sm:p-5;
+  @apply fixed inset-0 z-[1200] flex items-end justify-center bg-black/70 pb-[calc(var(--app-chrome-bottom)+0.75rem)] sm:items-center sm:p-5 sm:pb-5;
 }
 
 .artist-modal {
@@ -3499,7 +3500,7 @@ onUnmounted(() => {
 }
 
 .track-modal-metadata > div {
-  @apply grid grid-cols-[6rem_1fr] gap-3;
+  @apply grid grid-cols-1 gap-1.5 sm:grid-cols-[6rem_1fr] sm:gap-3;
 }
 
 .track-modal-metadata dt {

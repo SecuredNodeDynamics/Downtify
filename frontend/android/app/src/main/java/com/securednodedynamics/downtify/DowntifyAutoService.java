@@ -18,6 +18,7 @@ import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.LibraryResult;
 import androidx.media3.session.MediaLibraryService;
 import androidx.media3.session.MediaSession;
+import androidx.media3.session.SessionCommands;
 import com.google.common.collect.ImmutableList;
 import com.google.common.util.concurrent.Futures;
 import com.google.common.util.concurrent.ListenableFuture;
@@ -52,6 +53,7 @@ public class DowntifyAutoService extends MediaLibraryService {
     private static final String ALBUMS_ID = "downtify:auto:albums";
     private static final String GENRES_ID = "downtify:auto:genres";
     private static final String SHUFFLE_ID = "downtify:auto:shuffle";
+    private static final String SHUFFLE_CONTEXT_PREFIX = "downtify:auto:shuffle:";
     private static final String RECENT_PLAYED_ID = "downtify:auto:recent-played";
     private static final String RECENT_ADDED_ID = "downtify:auto:recent-added";
     private static final String ARTIST_PREFIX = "downtify:auto:artist:";
@@ -94,6 +96,18 @@ public class DowntifyAutoService extends MediaLibraryService {
         "folder.png",
         "AlbumArt.jpg",
         "AlbumArt.jpeg",
+        "album.jpg",
+        "album.jpeg",
+        "album.png",
+        "Artist.jpg",
+        "Artist.jpeg",
+        "Artist.png",
+        "artist.jpg",
+        "artist.jpeg",
+        "artist.png",
+        "front.jpg",
+        "front.jpeg",
+        "front.png",
     };
 
     private ExoPlayer player;
@@ -297,15 +311,33 @@ public class DowntifyAutoService extends MediaLibraryService {
 
         @NonNull
         @Override
+        public MediaSession.ConnectionResult onConnect(
+            @NonNull MediaSession session,
+            @NonNull MediaSession.ControllerInfo controller
+        ) {
+            SessionCommands sessionCommands = MediaSession.ConnectionResult
+                .DEFAULT_SESSION_AND_LIBRARY_COMMANDS;
+            Player.Commands playerCommands = new Player.Commands.Builder()
+                .addAllCommands()
+                .build();
+            return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailableSessionCommands(sessionCommands)
+                .setAvailablePlayerCommands(playerCommands)
+                .build();
+        }
+
+        @NonNull
+        @Override
         public ListenableFuture<LibraryResult<MediaItem>> onGetLibraryRoot(
             @NonNull MediaLibrarySession session,
             @NonNull MediaSession.ControllerInfo browser,
             @Nullable LibraryParams params
         ) {
             requestScan(false);
+            // Default: grids for art-forward browsables, lists for tracks.
             Bundle extras = new Bundle();
             extras.putBoolean(CONTENT_STYLE_SUPPORTED, true);
-            extras.putInt(CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_LIST);
+            extras.putInt(CONTENT_STYLE_BROWSABLE_HINT, CONTENT_STYLE_GRID);
             extras.putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_LIST);
             LibraryParams.Builder builder = new LibraryParams.Builder()
                 .setExtras(extras)
@@ -461,6 +493,7 @@ public class DowntifyAutoService extends MediaLibraryService {
         ) {
             List<MediaItem> playable = new ArrayList<>();
             LibrarySnapshot current = library();
+            boolean enableShuffle = false;
             for (MediaItem item : mediaItems) {
                 String id = item.mediaId;
                 if (id == null) continue;
@@ -468,6 +501,16 @@ public class DowntifyAutoService extends MediaLibraryService {
                     List<Track> shuffled = new ArrayList<>(current.tracks);
                     Collections.shuffle(shuffled);
                     playable.addAll(playableTracks(shuffled));
+                    enableShuffle = true;
+                    continue;
+                }
+                if (id.startsWith(SHUFFLE_CONTEXT_PREFIX)) {
+                    String target = id.substring(SHUFFLE_CONTEXT_PREFIX.length());
+                    List<Track> contextTracks = tracksForBrowseId(current, target);
+                    List<Track> shuffled = new ArrayList<>(contextTracks);
+                    Collections.shuffle(shuffled);
+                    playable.addAll(playableTracks(shuffled));
+                    enableShuffle = true;
                     continue;
                 }
                 Track track = current.byId.get(id);
@@ -475,38 +518,57 @@ public class DowntifyAutoService extends MediaLibraryService {
                     playable.add(track.toPlayableItem());
                     continue;
                 }
-                if (id.startsWith(ARTIST_PREFIX)) {
-                    playable.addAll(playableTracks(current.byArtist.get(id)));
-                } else if (id.startsWith(ALBUM_PREFIX)) {
-                    playable.addAll(playableTracks(current.byAlbum.get(id)));
-                } else if (id.startsWith(GENRE_PREFIX)) {
-                    playable.addAll(playableTracks(current.byGenre.get(id)));
-                } else if (id.startsWith(ARTIST_LETTER_PREFIX)) {
-                    String base = AutoBrowseHelpers.stripPageSuffix(
-                        id,
-                        PAGE_MARKER
-                    );
-                    playable.addAll(
-                        playableTracks(current.tracksForArtistLetter(base))
-                    );
-                } else if (id.startsWith(ALBUM_LETTER_PREFIX)) {
-                    String base = AutoBrowseHelpers.stripPageSuffix(
-                        id,
-                        PAGE_MARKER
-                    );
-                    playable.addAll(
-                        playableTracks(current.tracksForAlbumLetter(base))
-                    );
-                } else if (RECENT_PLAYED_ID.equals(id)) {
+                if (RECENT_PLAYED_ID.equals(id)) {
                     playable.addAll(recentPlayedItems());
-                } else if (RECENT_ADDED_ID.equals(id)) {
-                    playable.addAll(playableTracks(current.recentlyAdded));
+                    continue;
+                }
+                List<Track> contextTracks = tracksForBrowseId(current, id);
+                if (!contextTracks.isEmpty()) {
+                    playable.addAll(playableTracks(contextTracks));
                 } else if (item.localConfiguration != null) {
                     playable.add(item);
                 }
             }
+            final boolean shuffle = enableShuffle;
+            mainHandler.post(() -> {
+                ExoPlayer currentPlayer = player;
+                if (currentPlayer != null) {
+                    currentPlayer.setShuffleModeEnabled(shuffle);
+                }
+            });
             return Futures.immediateFuture(playable);
         }
+    }
+
+    private static List<Track> tracksForBrowseId(
+        LibrarySnapshot current,
+        String id
+    ) {
+        if (id == null || id.isEmpty()) return Collections.emptyList();
+        if (id.startsWith(ARTIST_PREFIX)) {
+            List<Track> tracks = current.byArtist.get(id);
+            return tracks == null ? Collections.emptyList() : tracks;
+        }
+        if (id.startsWith(ALBUM_PREFIX)) {
+            List<Track> tracks = current.byAlbum.get(id);
+            return tracks == null ? Collections.emptyList() : tracks;
+        }
+        if (id.startsWith(GENRE_PREFIX)) {
+            List<Track> tracks = current.byGenre.get(id);
+            return tracks == null ? Collections.emptyList() : tracks;
+        }
+        if (id.startsWith(ARTIST_LETTER_PREFIX)) {
+            String base = AutoBrowseHelpers.stripPageSuffix(id, PAGE_MARKER);
+            return current.tracksForArtistLetter(base);
+        }
+        if (id.startsWith(ALBUM_LETTER_PREFIX)) {
+            String base = AutoBrowseHelpers.stripPageSuffix(id, PAGE_MARKER);
+            return current.tracksForAlbumLetter(base);
+        }
+        if (RECENT_ADDED_ID.equals(id)) {
+            return current.recentlyAdded;
+        }
+        return Collections.emptyList();
     }
 
     private List<MediaItem> searchTracks(String query) {
@@ -546,7 +608,9 @@ public class DowntifyAutoService extends MediaLibraryService {
                 null,
                 false,
                 MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
-                CONTENT_STYLE_LIST
+                CONTENT_STYLE_LIST,
+                firstLibraryArt(library()),
+                firstLibraryArtData(library())
             );
         }
         if (ARTISTS_ID.equals(mediaId)) {
@@ -556,7 +620,9 @@ public class DowntifyAutoService extends MediaLibraryService {
                 null,
                 false,
                 MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS,
-                CONTENT_STYLE_LIST
+                CONTENT_STYLE_GRID,
+                firstLibraryArt(library()),
+                firstLibraryArtData(library())
             );
         }
         if (ALBUMS_ID.equals(mediaId)) {
@@ -566,7 +632,9 @@ public class DowntifyAutoService extends MediaLibraryService {
                 null,
                 false,
                 MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS,
-                CONTENT_STYLE_GRID
+                CONTENT_STYLE_GRID,
+                firstLibraryArt(library()),
+                firstLibraryArtData(library())
             );
         }
         if (GENRES_ID.equals(mediaId)) {
@@ -576,11 +644,29 @@ public class DowntifyAutoService extends MediaLibraryService {
                 null,
                 false,
                 MediaMetadata.MEDIA_TYPE_FOLDER_GENRES,
-                CONTENT_STYLE_LIST
+                CONTENT_STYLE_LIST,
+                firstLibraryArt(library()),
+                firstLibraryArtData(library())
             );
         }
         if (SHUFFLE_ID.equals(mediaId)) {
-            return playableAction(SHUFFLE_ID, "Shuffle all", "Play library shuffled");
+            return playableAction(
+                SHUFFLE_ID,
+                "Shuffle all",
+                "Play everything shuffled",
+                firstLibraryArt(library()),
+                firstLibraryArtData(library())
+            );
+        }
+        if (mediaId.startsWith(SHUFFLE_CONTEXT_PREFIX)) {
+            String target = mediaId.substring(SHUFFLE_CONTEXT_PREFIX.length());
+            return playableAction(
+                mediaId,
+                "Shuffle",
+                "Shuffle this collection",
+                artUriForBrowseId(library(), target),
+                artDataForBrowseId(library(), target)
+            );
         }
         if (RECENT_PLAYED_ID.equals(mediaId)) {
             return browsable(
@@ -589,17 +675,30 @@ public class DowntifyAutoService extends MediaLibraryService {
                 null,
                 true,
                 MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
-                CONTENT_STYLE_LIST
+                CONTENT_STYLE_LIST,
+                firstRecentArtUri(),
+                firstRecentArtData()
             );
         }
         if (RECENT_ADDED_ID.equals(mediaId)) {
+            LibrarySnapshot current = library();
+            Uri art =
+                current.recentlyAdded.isEmpty()
+                    ? null
+                    : current.recentlyAdded.get(0).artworkUri;
+            byte[] artData =
+                current.recentlyAdded.isEmpty()
+                    ? null
+                    : current.recentlyAdded.get(0).artworkData;
             return browsable(
                 RECENT_ADDED_ID,
                 "Recently added",
                 null,
                 true,
                 MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
-                CONTENT_STYLE_LIST
+                CONTENT_STYLE_LIST,
+                art,
+                artData
             );
         }
 
@@ -713,7 +812,9 @@ public class DowntifyAutoService extends MediaLibraryService {
                     "Browse by artist",
                     false,
                     MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS,
-                    CONTENT_STYLE_LIST
+                    CONTENT_STYLE_GRID,
+                    firstLibraryArt(current),
+                    firstLibraryArtData(current)
                 )
             );
             roots.add(
@@ -723,7 +824,9 @@ public class DowntifyAutoService extends MediaLibraryService {
                     "Browse by album",
                     false,
                     MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS,
-                    CONTENT_STYLE_GRID
+                    CONTENT_STYLE_GRID,
+                    firstLibraryArt(current),
+                    firstLibraryArtData(current)
                 )
             );
             roots.add(
@@ -733,7 +836,9 @@ public class DowntifyAutoService extends MediaLibraryService {
                     "Browse by genre",
                     false,
                     MediaMetadata.MEDIA_TYPE_FOLDER_GENRES,
-                    CONTENT_STYLE_LIST
+                    CONTENT_STYLE_LIST,
+                    firstLibraryArt(current),
+                    firstLibraryArtData(current)
                 )
             );
             return roots;
@@ -741,20 +846,37 @@ public class DowntifyAutoService extends MediaLibraryService {
         if (LISTEN_ID.equals(parentId)) {
             List<MediaItem> items = new ArrayList<>();
             items.add(
-                playableAction(SHUFFLE_ID, "Shuffle all", "Play library shuffled")
+                playableAction(
+                    SHUFFLE_ID,
+                    "Shuffle all",
+                    "Play everything shuffled",
+                    firstLibraryArt(current),
+                    firstLibraryArtData(current)
+                )
             );
+            List<MediaItem> recent = recentPlayedItems();
             items.add(
                 browsable(
                     RECENT_PLAYED_ID,
                     "Recently played",
-                    recentPlayedItems().isEmpty()
+                    recent.isEmpty()
                         ? "Nothing played yet"
-                        : recentPlayedItems().size() + " tracks",
+                        : recent.size() + " tracks",
                     true,
                     MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
-                    CONTENT_STYLE_LIST
+                    CONTENT_STYLE_LIST,
+                    firstRecentArtUri(),
+                    firstRecentArtData()
                 )
             );
+            Uri addedArt =
+                current.recentlyAdded.isEmpty()
+                    ? null
+                    : current.recentlyAdded.get(0).artworkUri;
+            byte[] addedArtData =
+                current.recentlyAdded.isEmpty()
+                    ? null
+                    : current.recentlyAdded.get(0).artworkData;
             items.add(
                 browsable(
                     RECENT_ADDED_ID,
@@ -764,7 +886,9 @@ public class DowntifyAutoService extends MediaLibraryService {
                         : current.recentlyAdded.size() + " tracks",
                     true,
                     MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
-                    CONTENT_STYLE_LIST
+                    CONTENT_STYLE_LIST,
+                    addedArt,
+                    addedArtData
                 )
             );
             return items;
@@ -801,21 +925,38 @@ public class DowntifyAutoService extends MediaLibraryService {
             return cappedWithMore(albums, baseId, page);
         }
         if (baseId.startsWith(ARTIST_PREFIX)) {
-            return cappedWithMore(
-                playableTracks(current.byArtist.get(baseId)),
-                baseId,
-                page
+            List<MediaItem> tracks = new ArrayList<>();
+            if (page == 0) {
+                tracks.add(shuffleActionFor(baseId, current));
+            }
+            tracks.addAll(
+                cappedWithMore(
+                    playableTracks(current.byArtist.get(baseId)),
+                    baseId,
+                    page
+                )
             );
+            return tracks;
         }
         if (baseId.startsWith(ALBUM_PREFIX)) {
-            return playableTracks(current.byAlbum.get(baseId));
+            List<MediaItem> tracks = new ArrayList<>();
+            tracks.add(shuffleActionFor(baseId, current));
+            tracks.addAll(playableTracks(current.byAlbum.get(baseId)));
+            return tracks;
         }
         if (baseId.startsWith(GENRE_PREFIX)) {
-            return cappedWithMore(
-                playableTracks(current.byGenre.get(baseId)),
-                baseId,
-                page
+            List<MediaItem> tracks = new ArrayList<>();
+            if (page == 0) {
+                tracks.add(shuffleActionFor(baseId, current));
+            }
+            tracks.addAll(
+                cappedWithMore(
+                    playableTracks(current.byGenre.get(baseId)),
+                    baseId,
+                    page
+                )
             );
+            return tracks;
         }
         if (parentId.startsWith(MORE_PREFIX)) {
             String target = parentId.substring(MORE_PREFIX.length());
@@ -870,17 +1011,112 @@ public class DowntifyAutoService extends MediaLibraryService {
         return items;
     }
 
+    private MediaItem shuffleActionFor(String browseId, LibrarySnapshot current) {
+        return playableAction(
+            SHUFFLE_CONTEXT_PREFIX + browseId,
+            "Shuffle",
+            "Shuffle this collection",
+            artUriForBrowseId(current, browseId),
+            artDataForBrowseId(current, browseId)
+        );
+    }
+
+    @Nullable
+    private static Uri firstLibraryArt(LibrarySnapshot current) {
+        for (Track track : current.tracks) {
+            if (track.artworkUri != null) return track.artworkUri;
+        }
+        return null;
+    }
+
+    @Nullable
+    private static byte[] firstLibraryArtData(LibrarySnapshot current) {
+        for (Track track : current.tracks) {
+            if (track.artworkData != null && track.artworkData.length > 0) {
+                return track.artworkData;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private Uri firstRecentArtUri() {
+        for (String id : loadRecentIds()) {
+            Track track = library().byId.get(id);
+            if (track != null && track.artworkUri != null) return track.artworkUri;
+        }
+        return null;
+    }
+
+    @Nullable
+    private byte[] firstRecentArtData() {
+        for (String id : loadRecentIds()) {
+            Track track = library().byId.get(id);
+            if (track != null && track.artworkData != null && track.artworkData.length > 0) {
+                return track.artworkData;
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static Uri artUriForBrowseId(LibrarySnapshot current, String id) {
+        if (id.startsWith(ARTIST_PREFIX)) return current.artUriForArtist(id);
+        if (id.startsWith(ALBUM_PREFIX)) return current.artUriForAlbum(id);
+        if (id.startsWith(GENRE_PREFIX)) {
+            List<Track> tracks = current.byGenre.get(id);
+            if (tracks != null) {
+                for (Track track : tracks) {
+                    if (track.artworkUri != null) return track.artworkUri;
+                }
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    private static byte[] artDataForBrowseId(LibrarySnapshot current, String id) {
+        if (id.startsWith(ARTIST_PREFIX)) return current.artDataForArtist(id);
+        if (id.startsWith(ALBUM_PREFIX)) return current.artDataForAlbum(id);
+        if (id.startsWith(GENRE_PREFIX)) {
+            List<Track> tracks = current.byGenre.get(id);
+            if (tracks != null) {
+                for (Track track : tracks) {
+                    if (track.artworkData != null && track.artworkData.length > 0) {
+                        return track.artworkData;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
     private static MediaItem playableAction(
         String mediaId,
         String title,
         @Nullable String subtitle
     ) {
+        return playableAction(mediaId, title, subtitle, null, null);
+    }
+
+    private static MediaItem playableAction(
+        String mediaId,
+        String title,
+        @Nullable String subtitle,
+        @Nullable Uri artworkUri,
+        @Nullable byte[] artworkData
+    ) {
+        Bundle extras = new Bundle();
+        extras.putBoolean(CONTENT_STYLE_SUPPORTED, true);
+        extras.putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_LIST);
         MediaMetadata.Builder metadata = new MediaMetadata.Builder()
             .setTitle(title)
             .setIsBrowsable(false)
             .setIsPlayable(true)
-            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC);
+            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+            .setExtras(extras);
         if (subtitle != null) metadata.setSubtitle(subtitle);
+        applyArtwork(metadata, artworkUri, artworkData);
         return new MediaItem.Builder()
             .setMediaId(mediaId)
             .setMediaMetadata(metadata.build())
@@ -902,6 +1138,7 @@ public class DowntifyAutoService extends MediaLibraryService {
             playable,
             mediaType,
             styleHint,
+            null,
             null
         );
     }
@@ -915,6 +1152,28 @@ public class DowntifyAutoService extends MediaLibraryService {
         int styleHint,
         @Nullable Uri artworkUri
     ) {
+        return browsable(
+            mediaId,
+            title,
+            subtitle,
+            playable,
+            mediaType,
+            styleHint,
+            artworkUri,
+            null
+        );
+    }
+
+    private static MediaItem browsable(
+        String mediaId,
+        String title,
+        @Nullable String subtitle,
+        boolean playable,
+        int mediaType,
+        int styleHint,
+        @Nullable Uri artworkUri,
+        @Nullable byte[] artworkData
+    ) {
         Bundle extras = new Bundle();
         extras.putBoolean(CONTENT_STYLE_SUPPORTED, true);
         extras.putInt(CONTENT_STYLE_BROWSABLE_HINT, styleHint);
@@ -926,11 +1185,25 @@ public class DowntifyAutoService extends MediaLibraryService {
             .setMediaType(mediaType)
             .setExtras(extras);
         if (subtitle != null) metadata.setSubtitle(subtitle);
-        if (artworkUri != null) metadata.setArtworkUri(artworkUri);
+        applyArtwork(metadata, artworkUri, artworkData);
         return new MediaItem.Builder()
             .setMediaId(mediaId)
             .setMediaMetadata(metadata.build())
             .build();
+    }
+
+    private static void applyArtwork(
+        MediaMetadata.Builder metadata,
+        @Nullable Uri artworkUri,
+        @Nullable byte[] artworkData
+    ) {
+        if (artworkData != null && artworkData.length > 0) {
+            metadata.setArtworkData(
+                artworkData,
+                MediaMetadata.PICTURE_TYPE_FRONT_COVER
+            );
+        }
+        if (artworkUri != null) metadata.setArtworkUri(artworkUri);
     }
 
     private static boolean isAudioFile(File file) {
@@ -973,9 +1246,17 @@ public class DowntifyAutoService extends MediaLibraryService {
     @Nullable
     private static File folderCover(File audioFile) {
         File parent = audioFile.getParentFile();
-        if (parent == null) return null;
+        File cover = coverInDir(parent);
+        if (cover != null) return cover;
+        File grand = parent == null ? null : parent.getParentFile();
+        return coverInDir(grand);
+    }
+
+    @Nullable
+    private static File coverInDir(@Nullable File dir) {
+        if (dir == null || !dir.isDirectory()) return null;
         for (String name : COVER_NAMES) {
-            File candidate = new File(parent, name);
+            File candidate = new File(dir, name);
             if (candidate.isFile()) return candidate;
         }
         return null;
@@ -1012,19 +1293,23 @@ public class DowntifyAutoService extends MediaLibraryService {
         final long mtimeMs;
         @Nullable
         final Uri artworkUri;
+        @Nullable
+        final byte[] artworkData;
 
         Track(
             File file,
             File root,
             Uri uri,
             AutoLibraryTags.Tags tags,
-            @Nullable Uri artworkUri
+            @Nullable Uri artworkUri,
+            @Nullable byte[] artworkData
         ) {
             this.file = file;
             this.uri = uri;
             this.mediaId = trackMediaId(file);
             this.mtimeMs = file.lastModified();
             this.artworkUri = artworkUri;
+            this.artworkData = artworkData;
 
             String fileTitle = file.getName().replaceFirst("\\.[^.]+$", "");
             String foundTitle = fileTitle;
@@ -1058,6 +1343,9 @@ public class DowntifyAutoService extends MediaLibraryService {
         }
 
         MediaItem toPlayableItem() {
+            Bundle extras = new Bundle();
+            extras.putBoolean(CONTENT_STYLE_SUPPORTED, true);
+            extras.putInt(CONTENT_STYLE_PLAYABLE_HINT, CONTENT_STYLE_LIST);
             MediaMetadata.Builder metadata = new MediaMetadata.Builder()
                 .setTitle(title)
                 .setArtist(artist)
@@ -1065,8 +1353,9 @@ public class DowntifyAutoService extends MediaLibraryService {
                 .setGenre(genre)
                 .setIsBrowsable(false)
                 .setIsPlayable(true)
-                .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC);
-            if (artworkUri != null) metadata.setArtworkUri(artworkUri);
+                .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                .setExtras(extras);
+            applyArtwork(metadata, artworkUri, artworkData);
             return new MediaItem.Builder()
                 .setMediaId(mediaId)
                 .setUri(uri)
@@ -1206,10 +1495,29 @@ public class DowntifyAutoService extends MediaLibraryService {
         }
 
         @Nullable
+        byte[] artDataForArtist(String artistId) {
+            List<Track> tracks = byArtist.get(artistId);
+            if (tracks == null) return null;
+            for (Track track : tracks) {
+                if (track.artworkData != null && track.artworkData.length > 0) {
+                    return track.artworkData;
+                }
+            }
+            return null;
+        }
+
+        @Nullable
         Uri artUriForAlbum(String albumId) {
             List<Track> tracks = byAlbum.get(albumId);
             if (tracks == null || tracks.isEmpty()) return null;
             return tracks.get(0).artworkUri;
+        }
+
+        @Nullable
+        byte[] artDataForAlbum(String albumId) {
+            List<Track> tracks = byAlbum.get(albumId);
+            if (tracks == null || tracks.isEmpty()) return null;
+            return tracks.get(0).artworkData;
         }
 
         static LibrarySnapshot scan(File root, DowntifyAutoService service) {
@@ -1236,7 +1544,13 @@ public class DowntifyAutoService extends MediaLibraryService {
             for (File file : files) {
                 AutoLibraryTags.Tags tags = AutoLibraryTags.readTags(file);
                 File cover = folderCover(file);
-                if (cover == null) {
+                byte[] artData = AutoArtwork.loadScaledJpeg(cover);
+                if (artData == null && tags.embeddedArt != null) {
+                    artData = AutoArtwork.scaleToJpeg(tags.embeddedArt);
+                    if (cover == null) {
+                        cover = service.cacheEmbeddedArt(file, tags.embeddedArt);
+                    }
+                } else if (cover == null && tags.embeddedArt != null) {
                     cover = service.cacheEmbeddedArt(file, tags.embeddedArt);
                 }
                 Uri artUri = service.artworkUriFor(cover);
@@ -1245,7 +1559,8 @@ public class DowntifyAutoService extends MediaLibraryService {
                     root,
                     service.playbackUri(file),
                     tags,
-                    artUri
+                    artUri,
+                    artData
                 );
                 tracks.add(track);
                 byId.put(track.mediaId, track);
@@ -1289,12 +1604,18 @@ public class DowntifyAutoService extends MediaLibraryService {
                         ? "1 track"
                         : artistTracks.size() + " tracks";
                 Uri art = null;
+                byte[] artData = null;
                 if (artistTracks != null) {
                     for (Track t : artistTracks) {
-                        if (t.artworkUri != null) {
-                            art = t.artworkUri;
-                            break;
+                        if (art == null && t.artworkUri != null) art = t.artworkUri;
+                        if (
+                            artData == null &&
+                            t.artworkData != null &&
+                            t.artworkData.length > 0
+                        ) {
+                            artData = t.artworkData;
                         }
+                        if (art != null && artData != null) break;
                     }
                 }
                 artistItems.put(
@@ -1305,8 +1626,9 @@ public class DowntifyAutoService extends MediaLibraryService {
                         subtitle,
                         true,
                         MediaMetadata.MEDIA_TYPE_ARTIST,
-                        CONTENT_STYLE_LIST,
-                        art
+                        CONTENT_STYLE_GRID,
+                        art,
+                        artData
                     )
                 );
                 sortTracks(artistTracks);
@@ -1333,6 +1655,10 @@ public class DowntifyAutoService extends MediaLibraryService {
                     albumTracks == null || albumTracks.isEmpty()
                         ? null
                         : albumTracks.get(0).artworkUri;
+                byte[] artData =
+                    albumTracks == null || albumTracks.isEmpty()
+                        ? null
+                        : albumTracks.get(0).artworkData;
                 albumItems.put(
                     id,
                     browsable(
@@ -1342,7 +1668,8 @@ public class DowntifyAutoService extends MediaLibraryService {
                         true,
                         MediaMetadata.MEDIA_TYPE_ALBUM,
                         CONTENT_STYLE_GRID,
-                        art
+                        art,
+                        artData
                     )
                 );
                 sortTracks(albumTracks);
@@ -1365,6 +1692,23 @@ public class DowntifyAutoService extends MediaLibraryService {
                     genreTracks == null || genreTracks.size() == 1
                         ? "1 track"
                         : genreTracks.size() + " tracks";
+                Uri genreArt = null;
+                byte[] genreArtData = null;
+                if (genreTracks != null) {
+                    for (Track t : genreTracks) {
+                        if (genreArt == null && t.artworkUri != null) {
+                            genreArt = t.artworkUri;
+                        }
+                        if (
+                            genreArtData == null &&
+                            t.artworkData != null &&
+                            t.artworkData.length > 0
+                        ) {
+                            genreArtData = t.artworkData;
+                        }
+                        if (genreArt != null && genreArtData != null) break;
+                    }
+                }
                 genreItems.put(
                     id,
                     browsable(
@@ -1373,7 +1717,9 @@ public class DowntifyAutoService extends MediaLibraryService {
                         subtitle,
                         true,
                         MediaMetadata.MEDIA_TYPE_GENRE,
-                        CONTENT_STYLE_LIST
+                        CONTENT_STYLE_LIST,
+                        genreArt,
+                        genreArtData
                     )
                 );
                 sortTracks(genreTracks);

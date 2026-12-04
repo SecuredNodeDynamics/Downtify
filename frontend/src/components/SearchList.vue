@@ -318,7 +318,7 @@
       <Transition name="demo-modal">
         <div
           v-if="demoOpen"
-          class="fixed inset-0 z-[80] flex items-end justify-center bg-black/60 p-0 backdrop-blur-sm sm:items-center sm:p-6"
+          class="fixed inset-0 z-[1200] flex items-end justify-center bg-black/60 p-0 pb-[calc(var(--app-chrome-bottom))] backdrop-blur-sm sm:items-center sm:p-6 sm:pb-6"
           @click.self="closeDemo"
         >
           <div
@@ -634,7 +634,7 @@
 
               <div
                 v-if="demoType === 'album' && demoTracks.length"
-                class="demo-modal-tracks min-h-0 flex-1 border-t border-white/5 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom,0px))]"
+                class="demo-modal-tracks min-h-0 flex-1 border-t border-white/5 p-3 pb-[max(1rem,var(--app-safe-bottom))]"
               >
                 <div
                   v-for="(track, index) in demoTracks"

@@ -46,7 +46,7 @@
     <Teleport to="body">
       <div
         v-if="pickerOpen"
-        class="monitor-picker-backdrop fixed inset-0 z-[90] flex items-end justify-center bg-black/60 p-4 sm:items-center sm:p-6"
+        class="monitor-picker-backdrop fixed inset-0 z-[1200] flex items-end justify-center bg-black/60 p-4 pb-[calc(var(--app-chrome-bottom)+1rem)] sm:items-center sm:p-6 sm:pb-6"
         @click.self="closePicker"
       >
         <div

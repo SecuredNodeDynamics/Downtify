@@ -9,6 +9,14 @@
     --app-mini-player-height: 4.5rem;
     --app-safe-top: env(safe-area-inset-top, 0px);
     --app-safe-bottom: env(safe-area-inset-bottom, 0px);
+    --app-chrome-top: calc(var(--app-header-height) + var(--app-safe-top));
+    --app-chrome-bottom: calc(
+      var(--app-bottom-nav-height) + var(--app-safe-bottom)
+    );
+    --app-view-height: calc(
+      100dvh - var(--app-chrome-top) - var(--app-chrome-bottom)
+    );
+    --app-overlay-z: 1200;
   }
 
   html,
@@ -716,8 +724,8 @@
   }
 
   .mobile-main {
-    padding-top: calc(var(--app-header-height) + var(--app-safe-top));
-    padding-bottom: calc(var(--app-bottom-nav-height) + var(--app-safe-bottom));
+    padding-top: var(--app-chrome-top);
+    padding-bottom: var(--app-chrome-bottom);
     min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
@@ -726,13 +734,19 @@
   }
 
   .mobile-main.has-mini-player {
-    padding-bottom: calc(
+    --app-chrome-bottom: calc(
       var(--app-bottom-nav-height) + var(--app-mini-player-height) +
         var(--app-safe-bottom)
     );
   }
 
   @media (min-width: 1024px) {
+    :root {
+      --app-chrome-top: 0px;
+      --app-chrome-bottom: 0px;
+      --app-view-height: 100dvh;
+    }
+
     .mobile-main {
       padding-top: 0;
       padding-bottom: 0;
@@ -740,7 +754,9 @@
     }
 
     .mobile-main.has-mini-player {
-      padding-bottom: calc(var(--app-mini-player-height) + 1.25rem);
+      --app-chrome-bottom: calc(var(--app-mini-player-height) + 1.25rem);
+      --app-view-height: calc(100dvh - var(--app-chrome-bottom));
+      padding-bottom: var(--app-chrome-bottom);
     }
   }
 }
