@@ -150,16 +150,39 @@ export async function resolvePlaybackUrl(file, options = {}) {
   if (playbackUrlCache.has(cacheKey)) return playbackUrlCache.get(cacheKey)
 
   const httpUrl = httpPlaybackUrl(rel)
-  let url = httpUrl
-  if (usesEmbeddedServer() && isCapacitorNative()) {
+
+  // Prefer HTTP for immediate start. Capacitor file URLs are faster for seeking
+  // once the media root is known, but awaiting EmbeddedServer.getInfo() on every
+  // first play stalls playback under load. Warm the Capacitor URL into cache
+  // asynchronously so later tracks / retries can use it.
+  if (!(usesEmbeddedServer() && isCapacitorNative()) || options.httpOnly) {
+    playbackUrlCache.set(cacheKey, httpUrl)
+    playbackFallbackCache.set(cacheKey, '')
+    return httpUrl
+  }
+
+  if (options.preferCapacitor) {
     const root = await playbackRootDir(mediaLocation)
+    let url = httpUrl
     if (root) {
       const absolute = `${root.replace(/\/+$/, '')}/${rel.replace(/^\/+/, '')}`
       url = Capacitor.convertFileSrc(absolute)
     }
+    playbackUrlCache.set(cacheKey, url)
+    playbackFallbackCache.set(cacheKey, url && url !== httpUrl ? httpUrl : '')
+    return url
   }
 
-  playbackUrlCache.set(cacheKey, url)
-  playbackFallbackCache.set(cacheKey, url && url !== httpUrl ? httpUrl : '')
-  return url
+  playbackUrlCache.set(cacheKey, httpUrl)
+  playbackFallbackCache.set(cacheKey, '')
+  void playbackRootDir(mediaLocation)
+    .then((root) => {
+      if (!root) return
+      const absolute = `${root.replace(/\/+$/, '')}/${rel.replace(/^\/+/, '')}`
+      const capUrl = Capacitor.convertFileSrc(absolute)
+      playbackUrlCache.set(cacheKey, capUrl)
+      playbackFallbackCache.set(cacheKey, httpUrl)
+    })
+    .catch(() => {})
+  return httpUrl
 }

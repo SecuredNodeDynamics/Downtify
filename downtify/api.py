@@ -36,8 +36,9 @@ import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional, TypeVar
 from urllib.parse import quote, urlencode
 
 import requests
@@ -79,7 +80,11 @@ from .cookies import (
     browser_import_status,
     import_cookies_from_browser,
 )
-from .cover_art import clear_cover_cache, cover_response_for_file
+from .cover_art import (
+    clear_cover_cache,
+    cover_response_for_file,
+    peek_cover_response_for_file,
+)
 from .cover_art import resize_image_bytes as cover_art_resize
 from .downloader import (
     Downloader,
@@ -454,6 +459,12 @@ class AppState:
     # Dedicated pool so yt-dlp / MusicBrainz work cannot starve FastAPI's
     # default executor (Health, Settings, and page loads share that pool).
     download_executor: Optional[ThreadPoolExecutor] = None
+    # Separate pool for library walks, cover decode, and metadata scans so
+    # those jobs cannot starve short API work or audio FileResponses.
+    io_executor: Optional[ThreadPoolExecutor] = None
+    # Cap concurrent cover generation (cache misses) so Library scroll cannot
+    # monopolize the IO pool while the player starts a track.
+    cover_semaphore: Optional[asyncio.Semaphore] = None
     metadata_scan: dict[str, Any] = {
         'status': 'idle',
         'limit': 100,
@@ -570,6 +581,47 @@ _auth_user_var: contextvars.ContextVar[Optional[dict[str, Any]]] = (
     contextvars.ContextVar('downtify_auth_user', default=None)
 )
 
+_T = TypeVar('_T')
+
+
+async def run_in_io(func: Callable[..., _T], *args: Any, **kwargs: Any) -> _T:
+    """Run blocking IO/CPU work on the dedicated IO executor.
+
+    Falls back to ``asyncio.to_thread`` when the executor is not ready yet
+    (tests / early startup).
+    """
+
+    call: Callable[[], _T]
+    if args or kwargs:
+        call = partial(func, *args, **kwargs)
+    else:
+        call = func  # type: ignore[assignment]
+    executor = state.io_executor
+    if executor is None:
+        return await asyncio.to_thread(call)
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(executor, call)
+
+
+async def cover_response_async(
+    root: Path, file: str, size: int = 0
+) -> Response:
+    """Serve a cover with cache-first + limited concurrent decode."""
+
+    cached = peek_cover_response_for_file(root, file, size)
+    if cached is not None:
+        return cached
+
+    sem = state.cover_semaphore
+    if sem is None:
+        return await run_in_io(cover_response_for_file, root, file, size)
+
+    async with sem:
+        cached = peek_cover_response_for_file(root, file, size)
+        if cached is not None:
+            return cached
+        return await run_in_io(cover_response_for_file, root, file, size)
+
 
 def _request_token(request: Request) -> str:
     return token_from_request(dict(request.headers), request.cookies)
@@ -670,11 +722,22 @@ async def enforce_auth_middleware(request: Request, call_next):
         db = state.auth_db
         token = _request_token(request)
         if db is not None and token:
-            user = await asyncio.to_thread(db.user_for_token, token)
+            # Prefer the in-memory session cache so Library/API polling does not
+            # schedule a thread-pool task for every request.
+            cached_user = db.peek_cached_user(token)
+            if cached_user is AuthDB.CACHE_MISS:
+                user = await asyncio.to_thread(db.user_for_token, token)
+            else:
+                user = cached_user
+        has_users: Optional[bool] = None
+        if db is not None:
+            has_users = db.peek_has_users()
+            if has_users is None:
+                has_users = await asyncio.to_thread(db.has_users)
         if (
             not is_public_api_path(request.url.path)
             and db is not None
-            and await asyncio.to_thread(db.has_users)
+            and has_users
             and user is None
         ):
             return JSONResponse(
@@ -683,7 +746,7 @@ async def enforce_auth_middleware(request: Request, call_next):
         if (
             is_admin_api_path(request.url.path)
             and db is not None
-            and await asyncio.to_thread(db.has_users)
+            and has_users
             and not (user and user.get('is_admin'))
         ):
             return JSONResponse({'detail': 'Admin only'}, status_code=403)
@@ -927,7 +990,18 @@ def _apply_download_dir_from_settings() -> Path:
 
 
 def _active_download_dir() -> Path:
+    """Return the active media root without re-probing mounts on every request.
+
+    Settings changes and startup still call ``_apply_download_dir_from_settings``
+    (mkdir / marker write). Hot paths like ``/downloads`` and ``/cover`` must
+    not ``exists()``/``is_dir()`` a dead NAS path on each hit.
+    """
+
     try:
+        if state.downloader is not None and state.downloader.download_dir:
+            return Path(state.downloader.download_dir)
+        if state.default_download_dir:
+            return Path(state.default_download_dir)
         return _apply_download_dir_from_settings()
     except Exception as exc:
         logger.warning('Could not prepare download directory: {}', exc)
@@ -3075,7 +3149,7 @@ async def _refresh_library_files_cache() -> None:
         # Prefer the fast path for the browsable library cache. A full
         # mutagen pass over a large NFS music tree saturates IO and makes the
         # UI look frozen even when the walk runs off-thread.
-        items = await asyncio.to_thread(list_library_files_fast, download_dir)
+        items = await run_in_io(list_library_files_fast, download_dir)
         size_bytes = _library_items_size_bytes(download_dir, items)
         state.library_files_cache = {
             'root': root_key,
@@ -3095,9 +3169,7 @@ async def _refresh_library_files_cache() -> None:
             'built_at': 0.0,
             'key': None,
         }
-        await asyncio.to_thread(
-            _persist_library_files_index, root_key, items
-        )
+        await run_in_io(_persist_library_files_index, root_key, items)
         logger.info(
             'Library files cache ready: {} tracks in {:.1f}s',
             len(items),
@@ -3142,7 +3214,7 @@ async def warm_library_files_cache() -> None:
         return
     # Serve the last persisted index immediately so the UI is usable while the
     # NFS walk refreshes in the background.
-    persisted = await asyncio.to_thread(
+    persisted = await run_in_io(
         _load_persisted_library_files_index, root_key
     )
     if persisted:
@@ -3218,7 +3290,7 @@ async def _run_genre_warmup() -> None:
     flush_task = asyncio.create_task(_live_flush())
     cancelled = False
     try:
-        result = await asyncio.to_thread(
+        result = await run_in_io(
             warm_library_genres,
             download_dir,
             progress_cb=progress,
@@ -3376,18 +3448,20 @@ def image_proxy(url: str = Query('')) -> Response:
 
 
 @router.get('/api/library/artist-cover')
-def library_artist_cover(folder: str = Query(...), size: int = 0) -> Response:
-    return _artist_folder_image_response(folder, size)
+async def library_artist_cover(
+    folder: str = Query(...), size: int = 0
+) -> Response:
+    return await run_in_io(_artist_folder_image_response, folder, size)
 
 
 @router.get('/api/library/cover')
-def library_cover(file: str = Query(''), size: int = 0) -> Response:
+async def library_cover(file: str = Query(''), size: int = 0) -> Response:
     download_dir = (
         _active_download_dir()
         if state.downloader is not None
         else state.default_download_dir
     )
-    return cover_response_for_file(download_dir, file, size)
+    return await cover_response_async(download_dir, file, size)
 
 
 def _metadata_scan_status() -> dict[str, Any]:
@@ -3615,7 +3689,7 @@ async def _run_metadata_scan(
 
     try:
         download_dir = _active_download_dir()
-        result = await asyncio.to_thread(
+        result = await run_in_io(
             metadata_repair.scan_library,
             download_dir,
             1_000_000 if scan_all else limit,
@@ -3776,7 +3850,7 @@ async def _run_album_image_scan(
 
     try:
         download_dir = _active_download_dir()
-        result = await asyncio.to_thread(
+        result = await run_in_io(
             metadata_repair.scan_album_images,
             download_dir,
             1_000_000 if scan_all else limit,
@@ -4007,7 +4081,7 @@ async def _run_artist_tag_scan(
 
     try:
         download_dir = _active_download_dir()
-        result = await asyncio.to_thread(
+        result = await run_in_io(
             metadata_repair.scan_grouped_artists,
             download_dir,
             1_000_000 if scan_all else limit,
@@ -4149,7 +4223,7 @@ async def _run_artist_image_scan(
 
     try:
         download_dir = _active_download_dir()
-        result = await asyncio.to_thread(
+        result = await run_in_io(
             metadata_repair.scan_artist_images,
             download_dir,
             1_000_000 if scan_all else limit,
@@ -4855,7 +4929,7 @@ async def apply_album_image(request: Request) -> dict[str, Any]:
         ]
 
     try:
-        results = await asyncio.to_thread(repair_targets)
+        results = await run_in_io(repair_targets)
         result = results[0]
         clear_cover_cache()
         invalidate_library_files_cache()
@@ -7138,6 +7212,8 @@ async def add_monitor_playlist(request: Request) -> dict[str, Any]:
                     state.settings,
                     history_db=state.history_db,
                     history_changed=_broadcast_history_changed,
+                    download_executor=state.download_executor,
+                    download_semaphore=state.download_semaphore,
                 )
             except Exception:
                 logger.exception(
@@ -7296,6 +7372,8 @@ async def manual_check_playlist(
             state.settings,
             history_db=state.history_db,
             history_changed=_broadcast_history_changed,
+            download_executor=state.download_executor,
+            download_semaphore=state.download_semaphore,
         )
     except Exception as exc:
         logger.exception('Manual check failed for playlist {}', playlist_id)

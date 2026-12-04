@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import sqlite3
+from concurrent.futures import Executor
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -292,13 +294,12 @@ class PlaylistMonitorDB:
                 updated = self.update_playlist(added.id, enabled=False)
                 return 'created', updated or added
             return 'created', added
+        # Profile sync is for restoring missing monitors onto a device/account.
+        # Never clobber interval/enabled that the user set in the Monitor UI —
+        # otherwise a stale localStorage bundle reverts periods after reboot.
         kwargs: dict[str, Any] = {}
         if name and name != existing.name:
             kwargs['name'] = name
-        if interval_minutes and interval_minutes != existing.interval_minutes:
-            kwargs['interval_minutes'] = int(interval_minutes)
-        if bool(enabled) != existing.enabled:
-            kwargs['enabled'] = bool(enabled)
         if image_url and image_url != existing.image_url:
             kwargs['image_url'] = image_url
         if not kwargs:
@@ -427,6 +428,8 @@ async def check_monitored(
     settings: Optional[dict[str, Any]] = None,
     history_db: Optional[DownloadHistoryDB] = None,
     history_changed: Optional[Callable[[Optional[int]], Any]] = None,
+    download_executor: Optional[Executor] = None,
+    download_semaphore: Optional[asyncio.Semaphore] = None,
 ) -> int:
     """Fetch a monitored playlist or artist, download new tracks."""
 
@@ -595,12 +598,16 @@ async def check_monitored(
                 )
                 if history_changed is not None:
                     await history_changed(history_id)
-            filename = await loop.run_in_executor(
-                None,
-                lambda s=song: downloader.download(
-                    s, _make_cb(s, pl_name), subdir=pl_subdir
-                ),
-            )
+            # Share the API download pool + semaphore so monitor yt-dlp work
+            # cannot starve Health/covers/playback on the default executor.
+            sem = download_semaphore
+            async with sem if sem is not None else contextlib.nullcontext():
+                filename = await loop.run_in_executor(
+                    download_executor,
+                    lambda s=song: downloader.download(
+                        s, _make_cb(s, pl_name), subdir=pl_subdir
+                    ),
+                )
             try:
                 await asyncio.to_thread(
                     db.mark_track_downloaded, item.id, track_id, filename
@@ -678,6 +685,8 @@ async def check_playlist(
     settings: Optional[dict[str, Any]] = None,
     history_db: Optional[DownloadHistoryDB] = None,
     history_changed: Optional[Callable[[Optional[int]], Any]] = None,
+    download_executor: Optional[Executor] = None,
+    download_semaphore: Optional[asyncio.Semaphore] = None,
 ) -> int:
     """Backward-compatible alias for monitored item checks."""
     return await check_monitored(
@@ -689,6 +698,8 @@ async def check_playlist(
         settings,
         history_db=history_db,
         history_changed=history_changed,
+        download_executor=download_executor,
+        download_semaphore=download_semaphore,
     )
 
 
@@ -739,6 +750,10 @@ async def monitor_loop(
     settings: Optional[dict[str, Any]] = None,
     get_history_db: Optional[Callable[[], Optional[DownloadHistoryDB]]] = None,
     history_changed: Optional[Callable[[Optional[int]], Any]] = None,
+    get_download_executor: Optional[Callable[[], Optional[Executor]]] = None,
+    get_download_semaphore: Optional[
+        Callable[[], Optional[asyncio.Semaphore]]
+    ] = None,
 ) -> None:
     """Background task: sweep all enabled items that are due for checking."""
     while True:
@@ -758,6 +773,16 @@ async def monitor_loop(
                         if get_history_db is not None
                         else None
                     )
+                    download_executor = (
+                        get_download_executor()
+                        if get_download_executor is not None
+                        else None
+                    )
+                    download_semaphore = (
+                        get_download_semaphore()
+                        if get_download_semaphore is not None
+                        else None
+                    )
                     count = await check_monitored(
                         pl,
                         db,
@@ -767,6 +792,8 @@ async def monitor_loop(
                         settings,
                         history_db=history_db,
                         history_changed=history_changed,
+                        download_executor=download_executor,
+                        download_semaphore=download_semaphore,
                     )
                     if count > 0:
                         logger.info(

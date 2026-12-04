@@ -195,7 +195,20 @@ def _resolve_original(
     return data, mime
 
 
-def cover_response_for_file(root: Path, file: str, size: int = 0) -> Response:
+def _cover_http_headers(full: Path) -> dict[str, str]:
+    try:
+        etag = f'"{int(full.stat().st_mtime)}"'
+    except OSError:
+        etag = '"0"'
+    return {
+        'Cache-Control': 'public, max-age=604800, immutable',
+        'Access-Control-Allow-Origin': '*',
+        'Cross-Origin-Resource-Policy': 'cross-origin',
+        'ETag': etag,
+    }
+
+
+def _resolve_cover_path(root: Path, file: str) -> Path:
     base = root.resolve()
     try:
         full = (base / file).resolve()
@@ -204,6 +217,36 @@ def cover_response_for_file(root: Path, file: str, size: int = 0) -> Response:
         raise HTTPException(status_code=400, detail='Invalid path')
     if not full.is_file():
         raise HTTPException(status_code=404, detail='File not found')
+    return full
+
+
+def peek_cover_response_for_file(
+    root: Path, file: str, size: int = 0
+) -> Response | None:
+    """Return a cached cover Response without decoding, or ``None`` on miss.
+
+    Path validation still runs so callers get the same 400/404 behavior for
+    bad paths even on the cache-first fast path.
+    """
+
+    full = _resolve_cover_path(root, file)
+    size = max(0, int(size or 0))
+    base_key = _cover_cache_key(full)
+    if base_key is None:
+        return None
+    cached = _cover_cache_get((*base_key, size))
+    if cached is None:
+        return None
+    data, mime = cached
+    return Response(
+        content=data,
+        media_type=mime or 'image/jpeg',
+        headers=_cover_http_headers(full),
+    )
+
+
+def cover_response_for_file(root: Path, file: str, size: int = 0) -> Response:
+    full = _resolve_cover_path(root, file)
 
     size = max(0, int(size or 0))
     base_key = _cover_cache_key(full)
@@ -226,10 +269,5 @@ def cover_response_for_file(root: Path, file: str, size: int = 0) -> Response:
     return Response(
         content=data,
         media_type=mime or 'image/jpeg',
-        headers={
-            'Cache-Control': 'public, max-age=604800, immutable',
-            'Access-Control-Allow-Origin': '*',
-            'Cross-Origin-Resource-Policy': 'cross-origin',
-            'ETag': f'"{int(full.stat().st_mtime)}"',
-        },
+        headers=_cover_http_headers(full),
     )

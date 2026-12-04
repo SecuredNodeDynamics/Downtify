@@ -19,6 +19,30 @@ const queuedPreloadKeys = new Set()
 const batchQueue = []
 let batchWorkersRunning = 0
 
+// Cap how many cover/network image fetches hit the backend at once. Library
+// grids can otherwise stampede /cover and starve audio on the embedded APK.
+const COVER_FETCH_LIMIT = isCapacitorNative() ? 3 : 6
+let coverFetchesRunning = 0
+const coverFetchWaiters = []
+
+function withCoverFetchSlot(task) {
+  return new Promise((resolve, reject) => {
+    const run = () => {
+      coverFetchesRunning += 1
+      Promise.resolve()
+        .then(task)
+        .then(resolve, reject)
+        .finally(() => {
+          coverFetchesRunning -= 1
+          const next = coverFetchWaiters.shift()
+          if (next) next()
+        })
+    }
+    if (coverFetchesRunning < COVER_FETCH_LIMIT) run()
+    else coverFetchWaiters.push(run)
+  })
+}
+
 function base64ToBlob(base64, mimeType) {
   const encoded = String(base64 || '').replace(/^data:[^;,]+;base64,/i, '')
   const binary = atob(encoded)
@@ -58,13 +82,15 @@ function persistImageInBackground(url) {
 }
 
 async function fetchDirectImageBlob(url) {
-  try {
-    const response = await fetch(url, { credentials: 'omit' })
-    if (response.ok) return await response.blob()
-  } catch {
-    // Fall back to the native HTTP bridge below.
-  }
-  return fetchImageBlob(url)
+  return withCoverFetchSlot(async () => {
+    try {
+      const response = await fetch(url, { credentials: 'omit' })
+      if (response.ok) return await response.blob()
+    } catch {
+      // Fall back to the native HTTP bridge below.
+    }
+    return fetchImageBlob(url)
+  })
 }
 
 export async function persistLoadedImage(url) {
@@ -255,18 +281,22 @@ function preloadHttpImage(url) {
   const pending = preloadPromises.get(value)
   if (pending) return pending
 
-  const promise = new Promise((resolve, reject) => {
-    const image = new Image()
-    image.decoding = 'async'
-    image.referrerPolicy = 'no-referrer'
-    image.onload = () => {
-      rememberResolvedUrl(value, value)
-      persistImageInBackground(value)
-      resolve(value)
-    }
-    image.onerror = () => reject(new Error(`Failed to preload image: ${value}`))
-    image.src = value
-  })
+  const promise = withCoverFetchSlot(
+    () =>
+      new Promise((resolve, reject) => {
+        const image = new Image()
+        image.decoding = 'async'
+        image.referrerPolicy = 'no-referrer'
+        image.onload = () => {
+          rememberResolvedUrl(value, value)
+          persistImageInBackground(value)
+          resolve(value)
+        }
+        image.onerror = () =>
+          reject(new Error(`Failed to preload image: ${value}`))
+        image.src = value
+      })
+  )
     .catch((error) => {
       preloadPromises.delete(value)
       throw error
@@ -347,7 +377,7 @@ export async function resolveImageSrc(url) {
       }
 
       try {
-        const blob = await fetchImageBlob(value)
+        const blob = await withCoverFetchSlot(() => fetchImageBlob(value))
         void writePersistedImage(value, blob)
         const blobUrl = URL.createObjectURL(blob)
         rememberResolvedUrl(value, blobUrl)
@@ -355,7 +385,7 @@ export async function resolveImageSrc(url) {
       } catch (directError) {
         const proxyUrl = backendImageProxyUrl(value)
         if (!proxyUrl) throw directError
-        const blob = await fetchImageBlob(proxyUrl)
+        const blob = await withCoverFetchSlot(() => fetchImageBlob(proxyUrl))
         void writePersistedImage(value, blob)
         const blobUrl = URL.createObjectURL(blob)
         rememberResolvedUrl(value, blobUrl)
@@ -422,7 +452,7 @@ export function isCoverWarmPaused() {
 
 export function preloadCoverSourcesBatch(
   entries = [],
-  { limit = 24, concurrency = 6 } = {}
+  { limit = 24, concurrency = 4 } = {}
 ) {
   if (document.visibilityState === 'hidden' || coverWarmPaused) return
 
@@ -445,7 +475,7 @@ export function preloadCoverSourcesBatch(
 
   const workerLimit = Math.max(
     1,
-    Math.min(concurrency, isCapacitorNative() ? 2 : 4)
+    Math.min(concurrency, isCapacitorNative() ? 2 : 3)
   )
   while (batchWorkersRunning < workerLimit && batchQueue.length) {
     batchWorkersRunning += 1

@@ -26,9 +26,10 @@ from fastapi.staticfiles import StaticFiles
 from load_dotenv import load_dotenv
 from loguru import logger
 from starlette.middleware.gzip import GZipMiddleware
+from starlette.types import ASGIApp, Receive, Scope, Send
 from uvicorn import Config, Server
 
-from downtify import __version__, api, cover_art, desktop, library_index
+from downtify import __version__, api, desktop, library_index
 from downtify.cookie_refresh import bind_store, cookie_refresh_loop
 from downtify.cookies import CookiesStore
 from downtify.downloader import Downloader, set_cookies_store
@@ -143,6 +144,31 @@ def build_app() -> FastAPI:
     DATABASE_DIR.mkdir(parents=True, exist_ok=True)
     runtime_version = read_runtime_version(__version__, VERSION_FILE)
 
+    class MediaAwareGZipMiddleware(GZipMiddleware):
+        """Gzip JSON/HTML only — never compress audio/covers (breaks Range)."""
+
+        _SKIP_PREFIXES = (
+            '/downloads',
+            '/cover',
+            '/api/library/cover',
+            '/api/library/artist-cover',
+            '/api/image-proxy',
+            '/api/preview',
+        )
+
+        def __init__(self, app: ASGIApp, **kwargs) -> None:
+            super().__init__(app, **kwargs)
+
+        async def __call__(
+            self, scope: Scope, receive: Receive, send: Send
+        ) -> None:
+            if scope['type'] == 'http':
+                path = scope.get('path') or ''
+                if any(path.startswith(prefix) for prefix in self._SKIP_PREFIXES):
+                    await self.app(scope, receive, send)
+                    return
+            await super().__call__(scope, receive, send)
+
     app = FastAPI(
         title='Downtify',
         description=(
@@ -151,7 +177,7 @@ def build_app() -> FastAPI:
         ),
         version=runtime_version,
     )
-    app.add_middleware(GZipMiddleware, minimum_size=500)
+    app.add_middleware(MediaAwareGZipMiddleware, minimum_size=500)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=['*'],
@@ -256,6 +282,19 @@ def build_app() -> FastAPI:
                 max_workers=max(4, parallel + 2),
                 thread_name_prefix='downtify-dl',
             )
+        # Library walks / cover decode / metadata scans share this pool so
+        # they cannot starve short API work or audio FileResponses.
+        if api.state.io_executor is None:
+            from concurrent.futures import ThreadPoolExecutor
+
+            cpu = os.cpu_count() or 2
+            io_workers = max(2, min(4, cpu))
+            api.state.io_executor = ThreadPoolExecutor(
+                max_workers=io_workers,
+                thread_name_prefix='downtify-io',
+            )
+        if api.state.cover_semaphore is None:
+            api.state.cover_semaphore = asyncio.Semaphore(3)
         db_path = DATABASE_DIR / 'downtify_monitor.db'
         api.state.monitor_db = PlaylistMonitorDB(db_path)
         asyncio.create_task(
@@ -267,6 +306,8 @@ def build_app() -> FastAPI:
                 settings=api.state.settings,
                 get_history_db=lambda: api.state.history_db,
                 history_changed=api._broadcast_history_changed,
+                get_download_executor=lambda: api.state.download_executor,
+                get_download_semaphore=lambda: api.state.download_semaphore,
             )
         )
         if api.state.cookies_store is not None:
@@ -347,21 +388,20 @@ def build_app() -> FastAPI:
         library_index.notify_library_changed()
         return {'deleted': True}
 
-    def _cover_response(file: str, size: int = 0):
-        return cover_art.cover_response_for_file(
+    @app.get('/cover')
+    async def get_cover(file: str, size: int = 0):
+        return await api.cover_response_async(
             api._active_download_dir(), file, size
         )
 
-    @app.get('/cover')
-    def get_cover(file: str, size: int = 0):
-        return _cover_response(file, size)
-
     @app.get('/cover/{file_path:path}')
-    def get_cover_path(file_path: str, size: int = 0):
-        return _cover_response(file_path, size)
+    async def get_cover_path(file_path: str, size: int = 0):
+        return await api.cover_response_async(
+            api._active_download_dir(), file_path, size
+        )
 
     @app.get('/downloads/{file_path:path}')
-    def get_download(file_path: str):
+    async def get_download(file_path: str):
         base = api._active_download_dir().resolve()
         try:
             full = (base / file_path).resolve()
@@ -371,6 +411,18 @@ def build_app() -> FastAPI:
         if not full.is_file():
             raise HTTPException(status_code=404, detail='File not found')
         return FileResponse(full)
+
+    @app.on_event('shutdown')
+    async def _shutdown() -> None:
+        for executor in (
+            api.state.download_executor,
+            api.state.io_executor,
+        ):
+            if executor is not None:
+                executor.shutdown(wait=False, cancel_futures=True)
+        api.state.download_executor = None
+        api.state.io_executor = None
+        api.state.cover_semaphore = None
 
     # The embedded mobile build serves the UI from the app's own bundled
     # assets and only needs the API, so the SPA mount is skipped when the

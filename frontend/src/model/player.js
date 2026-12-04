@@ -21,6 +21,7 @@ import {
   syncMediaSessionPlaybackState,
   syncMediaSessionPosition,
 } from './playerMediaSession.js'
+import { setCoverWarmPaused } from './imageLoader.js'
 import { usesEmbeddedServer } from './serverConnection.js'
 import { getCachedLibraryItems } from './librarySession.js'
 import { groupAlbums } from './library.js'
@@ -36,6 +37,7 @@ const VOLUME_KEY = 'downtify-player-volume'
 const SESSION_KEY = 'downtify-player-session-v1'
 const SLOW_PLAYBACK_MS = 1500
 const PLAYBACK_START_WATCHDOG_MS = 7000
+const CAPACITOR_PLAYBACK_WATCHDOG_MS = 1500
 
 const playlist = ref([])
 const currentIndex = ref(-1)
@@ -320,7 +322,9 @@ function armPlaybackStartWatchdog(el = audio) {
     void switchToHttpPlaybackFallback().then((switched) => {
       if (!switched) scheduleRecovery({ force: true })
     })
-  }, PLAYBACK_START_WATCHDOG_MS)
+  }, isCapacitorFilePlaybackUrl(el?.src)
+    ? CAPACITOR_PLAYBACK_WATCHDOG_MS
+    : PLAYBACK_START_WATCHDOG_MS)
 }
 
 async function ensureMediaSession() {
@@ -615,6 +619,10 @@ async function applyTrack(
     if (pos >= 0) shufflePos = pos
   }
   syncMediaSessionNow({ position: true })
+
+  // Pause cover warming briefly so playback start isn't fighting cover stampede.
+  setCoverWarmPaused(true)
+  window.setTimeout(() => setCoverWarmPaused(false), 2000)
 
   const startedAt = nowMs()
   const nextUrl = await resolvePlaybackUrl(track.file)

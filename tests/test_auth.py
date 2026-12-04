@@ -76,6 +76,20 @@ def test_pin_login_and_session(tmp_path: Path) -> None:
     assert auth.user_for_token(token) is None
 
 
+def test_auth_session_cache_avoids_miss_after_create(tmp_path: Path) -> None:
+    auth = AuthDB(tmp_path / 'auth.db')
+    admin = auth.create_user('admin', password='secret123')
+    assert auth.peek_has_users() is True
+
+    token = auth.create_session(admin['id'])
+    cached = auth.peek_cached_user(token)
+    assert cached is not AuthDB.CACHE_MISS
+    assert cached['username'] == 'admin'
+
+    auth.delete_session(token)
+    assert auth.peek_cached_user(token) is None
+
+
 def test_profile_key_is_stable_and_adoptable(tmp_path: Path) -> None:
     auth = AuthDB(tmp_path / 'auth.db')
     shared = '11111111-1111-4111-8111-111111111111'
@@ -115,7 +129,7 @@ def test_monitor_upsert_merges_by_spotify_id(tmp_path: Path) -> None:
         url='https://open.spotify.com/playlist/pl1',
         kind='playlist',
         interval_minutes=30,
-        enabled=True,
+        enabled=False,
         image_url='https://example.test/cover.jpg',
     )
     other_user, _item = db.upsert_synced_item(
@@ -130,9 +144,38 @@ def test_monitor_upsert_merges_by_spotify_id(tmp_path: Path) -> None:
     assert updated_action == 'updated'
     assert other_user == 'created'
     assert updated.name == 'Hits Weekly'
-    assert updated.interval_minutes == 30
+    # Interval/enabled are owned by the Monitor UI / SQLite row, not by a
+    # stale profile-sync payload from localStorage.
+    assert updated.interval_minutes == 60
+    assert updated.enabled is True
+    assert updated.image_url == 'https://example.test/cover.jpg'
     assert len(db.list_playlists(1)) == 1
     assert created.id == updated.id
+
+
+def test_monitor_upsert_preserves_custom_artist_interval(tmp_path: Path) -> None:
+    db = PlaylistMonitorDB(tmp_path / 'monitor.db')
+    _, created = db.upsert_synced_item(
+        1,
+        spotify_id='ar1',
+        name='Artist',
+        url='https://open.spotify.com/artist/ar1',
+        kind='artist',
+        interval_minutes=1440,
+        enabled=True,
+    )
+    db.update_playlist(created.id, interval_minutes=360)
+    action, synced = db.upsert_synced_item(
+        1,
+        spotify_id='ar1',
+        name='Artist',
+        url='https://open.spotify.com/artist/ar1',
+        kind='artist',
+        interval_minutes=10080,
+        enabled=True,
+    )
+    assert action == 'unchanged'
+    assert synced.interval_minutes == 360
 
 
 def test_cannot_delete_last_admin(tmp_path: Path) -> None:

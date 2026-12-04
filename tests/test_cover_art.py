@@ -4,6 +4,7 @@ from io import BytesIO
 from downtify.cover_art import (
     clear_cover_cache,
     cover_response_for_file,
+    peek_cover_response_for_file,
     resize_image_bytes,
     resolve_cover_bytes,
 )
@@ -126,4 +127,31 @@ def test_cover_response_returns_thumbnail_for_size(tmp_path):
     assert len(thumb.body) < len(full.body)
     with Image.open(BytesIO(thumb.body)) as img:
         assert max(img.size) == 200
+    clear_cover_cache()
+
+
+def test_peek_cover_response_hits_cache_without_redecode(tmp_path):
+    from mutagen.id3 import APIC, ID3
+
+    clear_cover_cache()
+    path = tmp_path / 'Artist - Song.mp3'
+    path.write_bytes(b'audio')
+    tags = ID3()
+    tags.add(
+        APIC(
+            encoding=3,
+            mime='image/jpeg',
+            type=3,
+            desc='cover',
+            data=_make_jpeg(400, 400),
+        )
+    )
+    tags.save(path)
+
+    assert peek_cover_response_for_file(tmp_path, 'Artist - Song.mp3') is None
+    generated = cover_response_for_file(tmp_path, 'Artist - Song.mp3', size=200)
+    peeked = peek_cover_response_for_file(tmp_path, 'Artist - Song.mp3', size=200)
+
+    assert peeked is not None
+    assert peeked.body == generated.body
     clear_cover_cache()

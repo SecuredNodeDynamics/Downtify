@@ -9,6 +9,7 @@ import re
 import secrets
 import sqlite3
 import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -164,11 +165,66 @@ def public_user(row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
 
 
 class AuthDB:
+    # Sentinel for middleware: distinguish "not cached" from "cached None".
+    CACHE_MISS = object()
+    _CACHE_TTL_SECONDS = 10.0
+
     def __init__(self, db_path: Path) -> None:
         self._path = str(db_path)
         self._lock = threading.Lock()
+        self._has_users_cache: tuple[float, bool] | None = None
+        self._token_cache: dict[str, tuple[float, Optional[dict[str, Any]]]] = (
+            {}
+        )
         Path(db_path).parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
+
+    def invalidate_auth_cache(self) -> None:
+        with self._lock:
+            self._has_users_cache = None
+            self._token_cache.clear()
+
+    def peek_has_users(self) -> Optional[bool]:
+        """Return cached has_users, or ``None`` when the cache is cold."""
+
+        with self._lock:
+            cached = self._has_users_cache
+        if cached is None:
+            return None
+        built_at, value = cached
+        if time.monotonic() - built_at > self._CACHE_TTL_SECONDS:
+            return None
+        return value
+
+    def peek_cached_user(self, token: str) -> Any:
+        """Return a cached user, ``None`` if token known-invalid, or CACHE_MISS."""
+
+        if not token:
+            return None
+        with self._lock:
+            cached = self._token_cache.get(token)
+        if cached is None:
+            return self.CACHE_MISS
+        built_at, user = cached
+        if time.monotonic() - built_at > self._CACHE_TTL_SECONDS:
+            return self.CACHE_MISS
+        return user
+
+    def _store_has_users(self, value: bool) -> None:
+        self._has_users_cache = (time.monotonic(), value)
+
+    def _store_token_user(
+        self, token: str, user: Optional[dict[str, Any]]
+    ) -> None:
+        if not token:
+            return
+        self._token_cache[token] = (time.monotonic(), user)
+        # Bound memory if many short-lived tokens are issued.
+        if len(self._token_cache) > 256:
+            oldest = min(
+                self._token_cache.items(), key=lambda item: item[1][0]
+            )[0]
+            self._token_cache.pop(oldest, None)
 
     def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self._path, check_same_thread=False)
@@ -223,9 +279,14 @@ class AuthDB:
             )
 
     def has_users(self) -> bool:
+        peek = self.peek_has_users()
+        if peek is not None:
+            return peek
         with self._lock, self._connect() as conn:
             row = conn.execute('SELECT 1 FROM users LIMIT 1').fetchone()
-            return row is not None
+            value = row is not None
+            self._store_has_users(value)
+            return value
 
     def get_user(self, user_id: int) -> Optional[dict[str, Any]]:
         with self._lock, self._connect() as conn:
@@ -304,6 +365,7 @@ class AuthDB:
             row = conn.execute(
                 'SELECT * FROM users WHERE id = ?', (cur.lastrowid,)
             ).fetchone()
+            self._store_has_users(True)
             return public_user(row)
 
     def adopt_profile_key(
@@ -346,7 +408,11 @@ class AuthDB:
             if row['is_admin'] and admins <= 1:
                 raise ValueError('Cannot delete the last admin')
             cur = conn.execute('DELETE FROM users WHERE id = ?', (user_id,))
-            return cur.rowcount > 0
+            deleted = cur.rowcount > 0
+            if deleted:
+                self._has_users_cache = None
+                self._token_cache.clear()
+            return deleted
 
     def set_credentials(
         self,
@@ -428,11 +494,17 @@ class AuthDB:
                    VALUES (?, ?, ?, ?)""",
                 (hash_token(token), user_id, _now_iso(), expires),
             )
+        user = self.get_user(user_id)
+        with self._lock:
+            self._store_token_user(token, user)
         return token
 
     def user_for_token(self, token: str) -> Optional[dict[str, Any]]:
         if not token:
             return None
+        cached = self.peek_cached_user(token)
+        if cached is not self.CACHE_MISS:
+            return cached  # type: ignore[return-value]
         digest = hash_token(token)
         with self._lock, self._connect() as conn:
             row = conn.execute(
@@ -442,6 +514,7 @@ class AuthDB:
                 (digest,),
             ).fetchone()
             if row is None:
+                self._store_token_user(token, None)
                 return None
             expires_row = conn.execute(
                 'SELECT expires_at FROM sessions WHERE token_hash = ?',
@@ -455,13 +528,17 @@ class AuthDB:
                     conn.execute(
                         'DELETE FROM sessions WHERE token_hash = ?', (digest,)
                     )
+                    self._store_token_user(token, None)
                     return None
             except (TypeError, ValueError):
                 conn.execute(
                     'DELETE FROM sessions WHERE token_hash = ?', (digest,)
                 )
+                self._store_token_user(token, None)
                 return None
-            return public_user(row)
+            user = public_user(row)
+            self._store_token_user(token, user)
+            return user
 
     def delete_session(self, token: str) -> None:
         if not token:
@@ -471,10 +548,12 @@ class AuthDB:
                 'DELETE FROM sessions WHERE token_hash = ?',
                 (hash_token(token),),
             )
+            self._store_token_user(token, None)
 
     def delete_user_sessions(self, user_id: int) -> None:
         with self._lock, self._connect() as conn:
             conn.execute('DELETE FROM sessions WHERE user_id = ?', (user_id,))
+            self._token_cache.clear()
 
 
 def token_from_request(

@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 
 import API from '/src/model/api'
+import { clearPlaybackUrlCache } from '/src/model/playerAudioUrl'
 import { needsServerConnection } from '/src/model/serverConnection'
 
 const settings = ref({
@@ -67,6 +68,8 @@ export function useSettingsManager() {
     if (needsServerConnection()) return
 
     console.log('Saving settings:', settings.value)
+    // Media-location changes invalidate Capacitor/file playback URL caches.
+    clearPlaybackUrlCache()
     API.setSettings(settings.value).then((res) => {
       if (res.status === 200) {
         console.log('Saved!')
