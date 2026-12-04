@@ -2431,9 +2431,12 @@ async function load({ background = false } = {}) {
   }
 
   try {
-    const items = await fetchPlayerLibraryItems({
+    let items = await fetchPlayerLibraryItems({
       preferPrefetch: !background,
     })
+    if (!items.length && !background) {
+      items = await API.waitForLibraryFiles()
+    }
     await applyFetchedLibrary(items)
   } catch {
     try {

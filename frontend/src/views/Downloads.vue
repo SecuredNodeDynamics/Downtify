@@ -1136,12 +1136,14 @@ function updateVirtualWindow(el = browseBodyRef.value) {
   const track = isLibraryTrackList.value
   const width = typeof window === 'undefined' ? 375 : window.innerWidth
   let itemSize = browseItemSize(el, track)
-  if (lastBrowseItemSize > 0 && Math.abs(itemSize - lastBrowseItemSize) <= 1) {
+  // Keep the row pitch stable once measured. Rescaling scrollTop when covers
+  // finish loading caused a measure→jump→scroll feedback loop ("bounce") on
+  // Android WebView with large libraries.
+  if (lastBrowseItemSize > 0) {
     itemSize = lastBrowseItemSize
-  } else if (el && lastBrowseItemSize > 0 && lastBrowseItemSize !== itemSize) {
-    el.scrollTop = (el.scrollTop / lastBrowseItemSize) * itemSize
+  } else {
+    lastBrowseItemSize = itemSize
   }
-  lastBrowseItemSize = itemSize
   const win = virtualBrowseWindow({
     count: currentRenderableItems.value.length,
     columns: track ? 1 : libraryGridColumns(width),
@@ -1587,27 +1589,6 @@ async function refreshFromHeader() {
   }
 }
 
-async function waitForLibraryBuild({ timeoutMs = 90000 } = {}) {
-  const started = Date.now()
-  while (Date.now() - started < timeoutMs) {
-    try {
-      const status = await API.getLibraryFilesStatus()
-      const building = Boolean(status?.data?.building || status?.data?.dirty)
-      const count = Number(status?.data?.count) || 0
-      if (count > 0) {
-        const res = await API.getLibraryFiles()
-        const items = Array.isArray(res.data) ? res.data : []
-        if (items.length) return items
-      }
-      if (!building && count === 0) return []
-    } catch {
-      // Keep waiting through brief network errors while the cache builds.
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1500))
-  }
-  return []
-}
-
 async function refresh({ background = false, force = false } = {}) {
   const hadCache = files.value.length > 0 || hydrateLibraryFromSession()
   if (!background) {
@@ -1627,7 +1608,7 @@ async function refresh({ background = false, force = false } = {}) {
       { preferPrefetch: true }
     )
     if (items.length === 0) {
-      items = await waitForLibraryBuild()
+      items = await API.waitForLibraryFiles()
     }
     if (items.length > 0) {
       applyLibraryData(items)

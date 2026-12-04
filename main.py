@@ -283,10 +283,14 @@ def build_app() -> FastAPI:
         base = api._active_download_dir().resolve()
         root_key = str(base)
         cache = api.state.library_files_cache
-        if cache.get('root') == root_key and cache.get('items') is not None:
+        cached_items = cache.get('items') or []
+        # Require a non-empty cache for this root. An empty list with a matching
+        # root used to short-circuit forever while a background build was still
+        # pending or after a cancelled refresh.
+        if cache.get('root') == root_key and cached_items:
             return [
                 str(item.get('file') or '')
-                for item in cache['items']
+                for item in cached_items
                 if str(item.get('file') or '')
             ]
 

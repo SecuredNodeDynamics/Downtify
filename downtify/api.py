@@ -2870,6 +2870,7 @@ def schedule_library_files_cache_refresh(*, force: bool = False) -> None:
         return
     cache = state.library_files_cache
     if cache.get('building'):
+        # A refresh is already running; keep dirty so it re-runs when done.
         return
     if not force and cache.get('items') and not state.library_files_dirty:
         return
@@ -2881,6 +2882,7 @@ def schedule_library_files_cache_refresh(*, force: bool = False) -> None:
         except asyncio.CancelledError:
             return
         if state.library_files_cache.get('building'):
+            state.library_files_dirty = True
             return
         state.library_files_dirty = False
         await _refresh_library_files_cache()
@@ -2888,7 +2890,10 @@ def schedule_library_files_cache_refresh(*, force: bool = False) -> None:
             schedule_library_files_cache_refresh(force=True)
 
     prev = state.library_files_refresh_future
-    if prev is not None and not prev.done():
+    # Only cancel a pending debounce sleep — never an in-flight walk.
+    # Cancelling mid-refresh on Python 3.11+ leaves ``building`` stuck True
+    # because ``CancelledError`` is a ``BaseException``.
+    if prev is not None and not prev.done() and not cache.get('building'):
         prev.cancel()
     state.library_files_refresh_future = asyncio.run_coroutine_threadsafe(
         _debounced(), loop
@@ -2932,6 +2937,13 @@ async def _refresh_library_files_cache() -> None:
             await state.connections.broadcast({'event': 'library_files_ready'})
         except Exception:
             pass
+    except asyncio.CancelledError:
+        state.library_files_cache = {
+            **state.library_files_cache,
+            'building': False,
+        }
+        state.library_files_dirty = True
+        raise
     except Exception:
         logger.opt(exception=True).warning(
             'Library files cache refresh failed'

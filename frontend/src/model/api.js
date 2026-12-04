@@ -142,6 +142,13 @@ function reloadAppShell() {
 function attachWebSocketHandlers(socket) {
   socket.onopen = (event) => {
     console.log('websocket connection opened', event)
+    // If library_files_ready fired while we were disconnected, reconcile now.
+    void getLibraryFilesStatus()
+      .then((res) => {
+        const count = Number(res?.data?.count) || 0
+        if (count > 0) notifyLibraryChanged()
+      })
+      .catch(() => {})
   }
   socket.onmessage = (event) => {
     try {
@@ -798,6 +805,27 @@ function getLibraryFilesStatus() {
   return API.get('/api/library/files/status', { timeout: 10000 })
 }
 
+async function waitForLibraryFiles({ timeoutMs = 90000 } = {}) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    try {
+      const status = await getLibraryFilesStatus()
+      const building = Boolean(status?.data?.building || status?.data?.dirty)
+      const count = Number(status?.data?.count) || 0
+      if (count > 0) {
+        const res = await getLibraryFiles()
+        const items = Array.isArray(res.data) ? res.data : []
+        if (items.length) return items
+      }
+      if (!building && count === 0) return []
+    } catch {
+      // Keep waiting through brief network errors while the cache builds.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+  }
+  return []
+}
+
 function getLibraryStats() {
   return API.get('/api/library/stats')
 }
@@ -998,7 +1026,10 @@ function libraryServerKey() {
 
 async function fetchLibraryItemsFromApi({ refresh = false } = {}) {
   const res = await getLibraryFiles({ refresh })
-  return Array.isArray(res.data) ? res.data : []
+  const items = Array.isArray(res.data) ? res.data : []
+  if (items.length || refresh) return items
+  // Cold start: the API returns [] while the NFS walk runs off-thread.
+  return waitForLibraryFiles()
 }
 
 function prefetchLibrary() {
@@ -1262,6 +1293,7 @@ export default {
   listDownloads,
   getLibraryFiles,
   getLibraryFilesStatus,
+  waitForLibraryFiles,
   getLibraryStats,
   getSimilarArtists,
   getLibraryLyrics,
