@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from downtify import api
 from downtify.downloader import Downloader
-from downtify.monitor import PlaylistMonitorDB, check_monitored
+from downtify.monitor import (
+    DEFAULT_MONITOR_INTERVAL_MINUTES,
+    PlaylistMonitorDB,
+    check_monitored,
+)
 
 
 def test_monitor_db_stores_kind(tmp_path: Path) -> None:
@@ -76,11 +80,18 @@ async def test_list_monitor_playlists_does_not_block_on_spotify_images(
         api.state.monitor_db = db
         api._MONITOR_IMAGE_CACHE.clear()
 
-        with patch(
-            'downtify.api.spotify.embed_image_url',
-            side_effect=AssertionError('list should not fetch Spotify covers'),
+        request = MagicMock()
+        with (
+            patch(
+                'downtify.api.spotify.embed_image_url',
+                side_effect=AssertionError(
+                    'list should not fetch Spotify covers'
+                ),
+            ),
+            patch('downtify.api._monitor_user_id', return_value=0),
+            patch('downtify.api._current_user_is_admin', return_value=False),
         ):
-            payload = await api.list_monitor_playlists()
+            payload = await api.list_monitor_playlists(request)
 
         assert len(payload) == 1
         assert payload[0]['name'] == 'Test Playlist'
@@ -113,11 +124,18 @@ async def test_list_monitor_playlists_uses_cached_image_without_spotify_fetch(
             'https://example.test/artist.jpg'
         )
 
-        with patch(
-            'downtify.api.spotify.embed_image_url',
-            side_effect=AssertionError('list should not fetch Spotify covers'),
+        request = MagicMock()
+        with (
+            patch(
+                'downtify.api.spotify.embed_image_url',
+                side_effect=AssertionError(
+                    'list should not fetch Spotify covers'
+                ),
+            ),
+            patch('downtify.api._monitor_user_id', return_value=0),
+            patch('downtify.api._current_user_is_admin', return_value=False),
         ):
-            payload = await api.list_monitor_playlists()
+            payload = await api.list_monitor_playlists(request)
 
         assert len(payload) == 1
         assert payload[0]['name'] == 'Test Artist'
@@ -127,6 +145,91 @@ async def test_list_monitor_playlists_uses_cached_image_without_spotify_fetch(
         api.state.monitor_db = old_monitor_db
         api._MONITOR_IMAGE_CACHE.clear()
         api._MONITOR_IMAGE_CACHE.update(old_cache)
+
+
+def test_default_monitor_interval_is_one_week(tmp_path: Path) -> None:
+    db = PlaylistMonitorDB(tmp_path / 'monitor.db')
+    item = db.add_playlist(
+        'ar-default',
+        'Default Interval Artist',
+        'https://open.spotify.com/artist/ar-default',
+        kind='artist',
+    )
+    assert item.interval_minutes == DEFAULT_MONITOR_INTERVAL_MINUTES
+    assert DEFAULT_MONITOR_INTERVAL_MINUTES == 60 * 24 * 7
+
+
+@pytest.mark.asyncio
+async def test_admin_can_list_and_bulk_update_other_users_monitors(
+    tmp_path: Path,
+) -> None:
+    old_monitor_db = api.state.monitor_db
+    try:
+        db = PlaylistMonitorDB(tmp_path / 'monitor.db')
+        mine = db.add_playlist(
+            'ar-mine',
+            'Mine',
+            'https://open.spotify.com/artist/ar-mine',
+            kind='artist',
+            user_id=1,
+        )
+        theirs = db.add_playlist(
+            'ar-theirs',
+            'Theirs',
+            'https://open.spotify.com/artist/ar-theirs',
+            kind='artist',
+            user_id=2,
+            interval_minutes=60,
+        )
+        api.state.monitor_db = db
+        request = MagicMock()
+
+        with (
+            patch('downtify.api._monitor_user_id', return_value=1),
+            patch('downtify.api._current_user_is_admin', return_value=True),
+            patch(
+                'downtify.api._monitor_owner_lookup',
+                return_value={
+                    1: {'id': 1, 'username': 'admin', 'display_name': 'Admin'},
+                    2: {
+                        'id': 2,
+                        'username': 'family',
+                        'display_name': 'Family',
+                    },
+                },
+            ),
+        ):
+            listed = await api.list_monitor_playlists(
+                request, all_users=True
+            )
+            assert {item['spotify_id'] for item in listed} == {
+                'ar-mine',
+                'ar-theirs',
+            }
+            assert {
+                item['spotify_id']: item.get('owner_name') for item in listed
+            } == {
+                'ar-mine': 'Admin',
+                'ar-theirs': 'Family',
+            }
+
+            request.json = AsyncMock(
+                return_value={
+                    'ids': [theirs.id],
+                    'enabled': False,
+                    'interval_minutes': 10080,
+                }
+            )
+            bulk = await api.bulk_update_monitor_playlists(request)
+
+        assert bulk['updated_count'] == 1
+        updated = db.get_playlist(theirs.id)
+        assert updated is not None
+        assert updated.enabled is False
+        assert updated.interval_minutes == 10080
+        assert db.get_playlist(mine.id).enabled is True
+    finally:
+        api.state.monitor_db = old_monitor_db
 
 
 @pytest.mark.asyncio

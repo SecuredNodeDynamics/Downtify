@@ -222,7 +222,7 @@ Write an M3U file for a playlist after per-track downloads are complete.
 
 ### `GET /api/monitor/playlists`
 
-List all monitored playlists.
+List monitored playlists/artists for the current user. Admins may pass `?all_users=true` to include every household profile (each item then includes `owner_id` / `owner_name`).
 
 **Response:** Array of playlist monitor objects.
 
@@ -237,17 +237,39 @@ Add a playlist to the monitor. Triggers an immediate initial download.
 ```json
 {
   "url": "https://open.spotify.com/playlist/…",
-  "interval_minutes": 60
+  "interval_minutes": 10080
 }
 ```
+
+`interval_minutes` defaults to **10080** (one week).
 
 **Response:** Playlist monitor object.
 
 ---
 
+### `POST /api/monitor/playlists/bulk`
+
+Pause, resume, or change the check interval for many monitors at once. Admins may update other users’ items.
+
+**Request body:**
+
+```json
+{
+  "ids": [1, 2, 3],
+  "enabled": false,
+  "interval_minutes": 10080
+}
+```
+
+Provide `enabled` and/or `interval_minutes`.
+
+**Response:** `{ "updated": [...], "updated_count": 3, "skipped": 0 }`
+
+---
+
 ### `PATCH /api/monitor/playlists/{playlist_id}`
 
-Update a monitored playlist (interval, enabled state).
+Update a monitored playlist (interval, enabled state). Admins may update other users’ monitors.
 
 **Request body:** Partial object with `interval_minutes` and/or `enabled`.
 

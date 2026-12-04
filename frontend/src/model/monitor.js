@@ -13,6 +13,8 @@ import {
 import { loadProfileBundle, storeProfileBundle } from './profileSync.js'
 import { buildApiBaseUrl, getServerConfig } from './serverConnection.js'
 
+export const DEFAULT_MONITOR_INTERVAL_MINUTES = 60 * 24 * 7
+
 const API = axios.create()
 const artistLookupCache = new Map()
 const ARTIST_LOOKUP_TTL_MS = 10 * 60 * 1000
@@ -41,7 +43,7 @@ API.interceptors.response.use(
   }
 )
 
-export function monitorListCacheKey() {
+export function monitorListCacheKey(allUsers = false) {
   const base = String(buildApiBaseUrl(getServerConfig()) || '').replace(
     /\/+$/,
     ''
@@ -50,12 +52,12 @@ export function monitorListCacheKey() {
   const who = user
     ? `${user.id || 'id'}:${String(user.username || '').toLowerCase()}`
     : 'anon'
-  return `downtify.monitor.playlists:${base}:${who}`
+  return `downtify.monitor.playlists:${base}:${who}${allUsers ? ':all' : ''}`
 }
 
-function readCachedPlaylists() {
+function readCachedPlaylists(allUsers = false) {
   try {
-    const raw = sessionStorage.getItem(monitorListCacheKey())
+    const raw = sessionStorage.getItem(monitorListCacheKey(allUsers))
     if (!raw) return null
     const parsed = JSON.parse(raw)
     return Array.isArray(parsed) ? parsed : null
@@ -93,14 +95,22 @@ function persistUserMonitorBundle(items, { allowEmpty = false } = {}) {
   })
 }
 
-function writeCachedPlaylists(items, { allowEmptyBundle = false } = {}) {
+function writeCachedPlaylists(
+  items,
+  { allowEmptyBundle = false, persistBundle = true, allUsers = false } = {}
+) {
   const deduped = dedupeMonitoredPlaylists(items)
   try {
-    sessionStorage.setItem(monitorListCacheKey(), JSON.stringify(deduped))
+    sessionStorage.setItem(
+      monitorListCacheKey(allUsers),
+      JSON.stringify(deduped)
+    )
   } catch {
     // Ignore quota or privacy errors.
   }
-  persistUserMonitorBundle(deduped, { allowEmpty: allowEmptyBundle })
+  if (persistBundle && !allUsers) {
+    persistUserMonitorBundle(deduped, { allowEmpty: allowEmptyBundle })
+  }
 }
 
 function normalizeMonitoredArtistName(value) {
@@ -132,18 +142,22 @@ function dedupeMonitoredPlaylists(items) {
   return deduped
 }
 
-function listMonitoredPlaylists({ useCache = true } = {}) {
+function listMonitoredPlaylists({ useCache = true, allUsers = false } = {}) {
   const liveRequest = API.get('/api/monitor/playlists', {
     timeout: 15000,
+    params: allUsers ? { all_users: true } : {},
   }).then((res) => {
-    writeCachedPlaylists(res.data || [])
+    writeCachedPlaylists(res.data || [], {
+      allUsers,
+      persistBundle: !allUsers,
+    })
     return {
       ...res,
       data: dedupeMonitoredPlaylists(res.data || []),
     }
   })
 
-  const cached = useCache ? readCachedPlaylists() : null
+  const cached = useCache ? readCachedPlaylists(allUsers) : null
   if (!cached) {
     return liveRequest
   }
@@ -181,7 +195,11 @@ function searchMonitorTargets(query, kind = 'artist', limit = 6) {
   })
 }
 
-function addMonitoredPlaylist(url, intervalMinutes = 60, kind = 'playlist') {
+function addMonitoredPlaylist(
+  url,
+  intervalMinutes = DEFAULT_MONITOR_INTERVAL_MINUTES,
+  kind = 'playlist'
+) {
   return API.post('/api/monitor/playlists', {
     url,
     interval_minutes: intervalMinutes,
@@ -206,6 +224,43 @@ function updateMonitoredPlaylist(id, updates) {
       cached.map((item) => (item.id === id ? { ...item, ...res.data } : item)),
       { allowEmptyBundle: true }
     )
+    const allCached = readCachedPlaylists(true)
+    if (allCached) {
+      writeCachedPlaylists(
+        allCached.map((item) =>
+          item.id === id ? { ...item, ...res.data } : item
+        ),
+        { allUsers: true, persistBundle: false }
+      )
+    }
+    return res
+  })
+}
+
+function bulkUpdateMonitoredPlaylists(ids, updates) {
+  return API.post(
+    '/api/monitor/playlists/bulk',
+    { ids, ...updates },
+    {
+      timeout: 30000,
+      headers: { 'Content-Type': 'application/json' },
+    }
+  ).then((res) => {
+    const updated = Array.isArray(res.data?.updated) ? res.data.updated : []
+    if (!updated.length) return res
+    const byId = new Map(updated.map((item) => [item.id, item]))
+    const patchCache = (allUsers) => {
+      const cached = readCachedPlaylists(allUsers)
+      if (!cached) return
+      writeCachedPlaylists(
+        cached.map((item) =>
+          byId.has(item.id) ? { ...item, ...byId.get(item.id) } : item
+        ),
+        { allowEmptyBundle: true, allUsers, persistBundle: !allUsers }
+      )
+    }
+    patchCache(false)
+    patchCache(true)
     return res
   })
 }
@@ -217,6 +272,13 @@ function deleteMonitoredPlaylist(id) {
       cached.filter((item) => item.id !== id),
       { allowEmptyBundle: true }
     )
+    const allCached = readCachedPlaylists(true)
+    if (allCached) {
+      writeCachedPlaylists(
+        allCached.filter((item) => item.id !== id),
+        { allUsers: true, persistBundle: false }
+      )
+    }
     return res
   })
 }
@@ -229,11 +291,13 @@ function checkMonitoredPlaylist(id) {
 }
 
 export default {
+  DEFAULT_MONITOR_INTERVAL_MINUTES,
   listMonitoredPlaylists,
   lookupSpotifyArtists,
   searchMonitorTargets,
   addMonitoredPlaylist,
   updateMonitoredPlaylist,
+  bulkUpdateMonitoredPlaylists,
   deleteMonitoredPlaylist,
   checkMonitoredPlaylist,
 }

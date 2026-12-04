@@ -84,7 +84,12 @@ from .library_index import (
     notify_library_changed,
     warm_library_genres,
 )
-from .monitor import MonitoredPlaylist, PlaylistMonitorDB, check_playlist
+from .monitor import (
+    DEFAULT_MONITOR_INTERVAL_MINUTES,
+    MonitoredPlaylist,
+    PlaylistMonitorDB,
+    check_playlist,
+)
 from .versioning import parse_version
 
 DEFAULT_SETTINGS: dict[str, Any] = {
@@ -2276,11 +2281,9 @@ async def sync_auth_profile(request: Request) -> dict[str, Any]:
         url = str(raw.get('url') or '').strip() or (
             f'https://open.spotify.com/{kind}/{spotify_id}'
         )
-        try:
-            interval_minutes = int(raw.get('interval_minutes') or 60)
-        except (TypeError, ValueError):
-            interval_minutes = 60
-        interval_minutes = max(1, min(interval_minutes, 60 * 24 * 30))
+        interval_minutes = _clamp_monitor_interval(
+            raw.get('interval_minutes', DEFAULT_MONITOR_INTERVAL_MINUTES)
+        )
         image_url = str(raw.get('image_url') or '').strip()
         enabled = bool(raw.get('enabled', True))
         if db is None:
@@ -6312,16 +6315,49 @@ def _require_monitor_db() -> PlaylistMonitorDB:
     return state.monitor_db
 
 
+def _current_user_is_admin(request: Optional[Request] = None) -> bool:
+    user = _current_user(request)
+    return bool(user and user.get('is_admin'))
+
+
 def _owned_monitor(
     playlist: Optional[MonitoredPlaylist],
     request: Optional[Request],
+    *,
+    allow_admin: bool = True,
 ) -> MonitoredPlaylist:
     if playlist is None:
         raise HTTPException(status_code=404, detail='Monitored item not found')
     user_id = _monitor_user_id(request)
-    if user_id > 0 and int(playlist.user_id or 0) != user_id:
+    if (
+        user_id > 0
+        and int(playlist.user_id or 0) != user_id
+        and not (allow_admin and _current_user_is_admin(request))
+    ):
         raise HTTPException(status_code=404, detail='Monitored item not found')
     return playlist
+
+
+def _monitor_owner_lookup() -> dict[int, dict[str, Any]]:
+    db = state.auth_db
+    if db is None:
+        return {}
+    try:
+        return {
+            int(profile['id']): profile
+            for profile in db.list_profiles()
+            if profile.get('id') is not None
+        }
+    except Exception:
+        return {}
+
+
+def _clamp_monitor_interval(value: Any) -> int:
+    try:
+        minutes = int(value)
+    except (TypeError, ValueError):
+        minutes = DEFAULT_MONITOR_INTERVAL_MINUTES
+    return max(1, min(minutes, 60 * 24 * 30))
 
 
 _MONITOR_IMAGE_CACHE: dict[str, str] = {}
@@ -6348,8 +6384,17 @@ def _monitor_playlist_dict(
     playlist: MonitoredPlaylist,
     *,
     fetch_image: bool = False,
+    owners: Optional[dict[int, dict[str, Any]]] = None,
 ) -> dict[str, Any]:
     data = playlist.to_dict()
+    if owners is not None:
+        owner = owners.get(int(playlist.user_id or 0)) or {}
+        data['owner_id'] = int(playlist.user_id or 0)
+        data['owner_name'] = str(
+            owner.get('display_name')
+            or owner.get('username')
+            or ''
+        ).strip()
     if data.get('image_url'):
         return data
     cache_key = f'{playlist.kind}:{playlist.spotify_id}'
@@ -6375,7 +6420,9 @@ async def _apply_monitor_playlist_update(
     _owned_monitor(playlist, request)
     kwargs: dict[str, Any] = {}
     if 'interval_minutes' in payload:
-        kwargs['interval_minutes'] = int(payload['interval_minutes'])
+        kwargs['interval_minutes'] = _clamp_monitor_interval(
+            payload['interval_minutes']
+        )
     if 'enabled' in payload:
         kwargs['enabled'] = bool(payload['enabled'])
 
@@ -6384,16 +6431,29 @@ async def _apply_monitor_playlist_update(
     )
     if updated is None:
         raise HTTPException(status_code=404, detail='Monitored item not found')
-    return _monitor_playlist_dict(updated, fetch_image=False)
+    owners = (
+        _monitor_owner_lookup() if _current_user_is_admin(request) else None
+    )
+    return _monitor_playlist_dict(updated, fetch_image=False, owners=owners)
 
 
 @router.get('/api/monitor/playlists')
-async def list_monitor_playlists() -> list[dict[str, Any]]:
+async def list_monitor_playlists(
+    request: Request,
+    all_users: bool = Query(False),
+) -> list[dict[str, Any]]:
     db = _require_monitor_db()
-    user_id = _monitor_user_id()
+    user_id = _monitor_user_id(request)
+    include_all = bool(all_users) and _current_user_is_admin(request)
+    owners = _monitor_owner_lookup() if include_all else None
+    playlists = (
+        db.list_playlists()
+        if include_all
+        else db.list_playlists(user_id)
+    )
     return [
-        _monitor_playlist_dict(playlist, fetch_image=False)
-        for playlist in db.list_playlists(user_id)
+        _monitor_playlist_dict(playlist, fetch_image=False, owners=owners)
+        for playlist in playlists
     ]
 
 
@@ -6543,7 +6603,9 @@ async def add_monitor_playlist(request: Request) -> dict[str, Any]:
         payload = {}
 
     url = payload.get('url', '')
-    interval_minutes = int(payload.get('interval_minutes', 60))
+    interval_minutes = _clamp_monitor_interval(
+        payload.get('interval_minutes', DEFAULT_MONITOR_INTERVAL_MINUTES)
+    )
     requested_kind = payload.get('kind')
 
     parsed = spotify.parse_spotify_url(url)
@@ -6691,6 +6753,65 @@ async def backfill_monitor_images_on_startup() -> None:
         )
         cache_key = f'{playlist.kind}:{playlist.spotify_id}'
         _MONITOR_IMAGE_CACHE[cache_key] = image_url
+
+
+@router.post('/api/monitor/playlists/bulk')
+async def bulk_update_monitor_playlists(request: Request) -> dict[str, Any]:
+    """Pause, resume, or change the check interval for many monitors at once."""
+
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    raw_ids = payload.get('ids')
+    if not isinstance(raw_ids, list) or not raw_ids:
+        raise HTTPException(status_code=400, detail='ids must be a non-empty list')
+
+    ids: list[int] = []
+    seen: set[int] = set()
+    for raw in raw_ids:
+        try:
+            playlist_id = int(raw)
+        except (TypeError, ValueError):
+            continue
+        if playlist_id in seen:
+            continue
+        seen.add(playlist_id)
+        ids.append(playlist_id)
+    if not ids:
+        raise HTTPException(status_code=400, detail='ids must be a non-empty list')
+
+    updates: dict[str, Any] = {}
+    if 'enabled' in payload:
+        updates['enabled'] = bool(payload['enabled'])
+    if 'interval_minutes' in payload:
+        updates['interval_minutes'] = _clamp_monitor_interval(
+            payload['interval_minutes']
+        )
+    if not updates:
+        raise HTTPException(
+            status_code=400,
+            detail='Provide enabled and/or interval_minutes',
+        )
+
+    updated: list[dict[str, Any]] = []
+    skipped = 0
+    for playlist_id in ids:
+        try:
+            item = await _apply_monitor_playlist_update(
+                playlist_id, updates, request
+            )
+        except HTTPException as exc:
+            if exc.status_code == 404:
+                skipped += 1
+                continue
+            raise
+        updated.append(item)
+    return {
+        'updated': updated,
+        'updated_count': len(updated),
+        'skipped': skipped,
+    }
 
 
 @router.patch('/api/monitor/playlists/{playlist_id}')

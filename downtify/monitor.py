@@ -17,6 +17,8 @@ from .history import DownloadHistoryDB
 from .library_index import notify_library_changed
 
 MONITOR_LOOP_INTERVAL = 60  # seconds between loop sweeps
+# Default check cadence for newly watched playlists/artists (1 week).
+DEFAULT_MONITOR_INTERVAL_MINUTES = 60 * 24 * 7
 
 
 def _now_iso() -> str:
@@ -76,7 +78,7 @@ class PlaylistMonitorDB:
                     spotify_id TEXT NOT NULL UNIQUE,
                     name TEXT NOT NULL,
                     url TEXT NOT NULL,
-                    interval_minutes INTEGER NOT NULL DEFAULT 60,
+                    interval_minutes INTEGER NOT NULL DEFAULT 10080,
                     enabled INTEGER NOT NULL DEFAULT 1,
                     last_checked TEXT,
                     last_track_count INTEGER NOT NULL DEFAULT 0,
@@ -146,7 +148,7 @@ class PlaylistMonitorDB:
                 name TEXT NOT NULL,
                 url TEXT NOT NULL,
                 kind TEXT NOT NULL DEFAULT 'playlist',
-                interval_minutes INTEGER NOT NULL DEFAULT 60,
+                interval_minutes INTEGER NOT NULL DEFAULT 10080,
                 enabled INTEGER NOT NULL DEFAULT 1,
                 last_checked TEXT,
                 last_track_count INTEGER NOT NULL DEFAULT 0,
@@ -179,7 +181,7 @@ class PlaylistMonitorDB:
         spotify_id: str,
         name: str,
         url: str,
-        interval_minutes: int = 60,
+        interval_minutes: int = DEFAULT_MONITOR_INTERVAL_MINUTES,
         kind: str = 'playlist',
         image_url: str = '',
         user_id: int = 0,
@@ -269,7 +271,7 @@ class PlaylistMonitorDB:
         name: str,
         url: str,
         kind: str = 'playlist',
-        interval_minutes: int = 60,
+        interval_minutes: int = DEFAULT_MONITOR_INTERVAL_MINUTES,
         enabled: bool = True,
         image_url: str = '',
     ) -> tuple[str, MonitoredPlaylist]:

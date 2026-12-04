@@ -175,16 +175,13 @@
               class="select w-full sm:min-w-[10rem] sm:flex-1 rounded-2xl border border-white/10 bg-base-100/85 focus:border-primary/60 h-12 px-4 text-sm"
               :disabled="adding"
             >
-              <option :value="15">{{ t('monitor.every15') }}</option>
-              <option :value="30">{{ t('monitor.every30') }}</option>
-              <option :value="60">{{ t('monitor.every1h') }}</option>
-              <option :value="180">{{ t('monitor.every3h') }}</option>
-              <option :value="360">{{ t('monitor.every6h') }}</option>
-              <option :value="720">{{ t('monitor.every12h') }}</option>
-              <option :value="1440">{{ t('monitor.every1d') }}</option>
-              <option :value="10080">{{ t('monitor.every1w') }}</option>
-              <option :value="20160">{{ t('monitor.every2w') }}</option>
-              <option :value="43200">{{ t('monitor.every1mo') }}</option>
+              <option
+                v-for="option in intervalOptions"
+                :key="`new-${option.value}`"
+                :value="option.value"
+              >
+                {{ t(option.everyKey) }}
+              </option>
             </select>
             <button
               type="submit"
@@ -203,40 +200,152 @@
       <section
         class="monitor-list-panel surface rounded-2xl p-3 sm:p-4 mb-6 sm:mb-8 min-w-0"
       >
-        <div class="mb-3 flex items-center justify-between gap-3 px-1 sm:px-0">
-          <div class="min-w-0">
-            <h2
-              class="text-sm font-semibold uppercase tracking-wider text-base-content/50"
-            >
-              {{
-                newKind === 'artist'
-                  ? t('monitor.kindArtist')
-                  : t('monitor.kindPlaylist')
-              }}
-            </h2>
-            <p class="mt-0.5 text-xs text-base-content/40">
-              {{
-                `${filteredPlaylists.length} ${
+        <div class="mb-3 flex flex-col gap-3 px-1 sm:px-0">
+          <div class="flex items-center justify-between gap-3">
+            <div class="min-w-0">
+              <h2
+                class="text-sm font-semibold uppercase tracking-wider text-base-content/50"
+              >
+                {{
                   newKind === 'artist'
                     ? t('monitor.kindArtist')
                     : t('monitor.kindPlaylist')
-                }`
-              }}
+                }}
+              </h2>
+              <p class="mt-0.5 text-xs text-base-content/40">
+                {{
+                  `${filteredPlaylists.length} ${
+                    newKind === 'artist'
+                      ? t('monitor.kindArtist')
+                      : t('monitor.kindPlaylist')
+                  }`
+                }}
+              </p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                class="icon-btn h-10 w-10"
+                :disabled="filteredPlaylists.length === 0"
+                :title="
+                  allFilteredSelected
+                    ? t('monitor.clearSelection')
+                    : t('monitor.selectAll')
+                "
+                @click="toggleSelectAllFiltered"
+              >
+                <Icon
+                  :icon="
+                    allFilteredSelected
+                      ? 'clarity:checkbox-list-line'
+                      : 'clarity:checkbox-line'
+                  "
+                  class="h-4 w-4"
+                />
+              </button>
+              <button
+                type="button"
+                class="icon-btn h-10 w-10"
+                :disabled="bulkChecking || filteredPlaylists.length === 0"
+                :title="t('monitor.checkAll')"
+                @click="onCheckAll"
+              >
+                <span
+                  v-if="bulkChecking"
+                  class="loading loading-spinner loading-sm"
+                />
+                <Icon v-else icon="clarity:refresh-line" class="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          <div
+            v-if="isAdmin"
+            class="flex flex-col gap-2 sm:flex-row sm:items-center"
+          >
+            <label class="text-xs font-medium text-base-content/50 shrink-0">
+              {{ t('monitor.ownerFilter') }}
+            </label>
+            <select
+              v-model="ownerFilter"
+              class="select select-sm h-10 w-full rounded-xl border border-white/10 bg-base-100/80 text-sm focus:border-primary/60"
+            >
+              <option value="all">{{ t('monitor.ownerAll') }}</option>
+              <option value="mine">{{ t('monitor.ownerMine') }}</option>
+              <option
+                v-for="profile in ownerProfiles"
+                :key="profile.id"
+                :value="String(profile.id)"
+              >
+                {{ profile.display_name || profile.username }}
+              </option>
+            </select>
+          </div>
+
+          <div
+            v-if="selectedIds.length"
+            class="monitor-bulk-bar flex flex-col gap-2 rounded-2xl border border-primary/25 bg-primary/10 p-3 sm:flex-row sm:flex-wrap sm:items-center"
+          >
+            <p class="text-xs font-medium text-primary sm:mr-auto">
+              {{ t('monitor.selectedCount', { count: selectedIds.length }) }}
+            </p>
+            <div class="flex flex-wrap gap-2">
+              <button
+                type="button"
+                class="btn btn-sm h-10 rounded-xl border-white/10 bg-base-100/70"
+                :disabled="bulkUpdating"
+                @click="onBulkEnabled(false)"
+              >
+                {{ t('monitor.bulkPause') }}
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm h-10 rounded-xl border-white/10 bg-base-100/70"
+                :disabled="bulkUpdating"
+                @click="onBulkEnabled(true)"
+              >
+                {{ t('monitor.bulkResume') }}
+              </button>
+            </div>
+            <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <select
+                v-model="bulkInterval"
+                class="select select-sm h-10 min-w-[8rem] rounded-xl border border-white/10 bg-base-100/80 text-sm"
+                :disabled="bulkUpdating"
+              >
+                <option
+                  v-for="option in intervalOptions"
+                  :key="`bulk-${option.value}`"
+                  :value="option.value"
+                >
+                  {{ t(option.shortKey) }}
+                </option>
+              </select>
+              <button
+                type="button"
+                class="btn btn-sm btn-primary h-10 rounded-xl"
+                :disabled="bulkUpdating"
+                @click="onBulkInterval"
+              >
+                <span
+                  v-if="bulkUpdating"
+                  class="loading loading-spinner loading-xs"
+                />
+                <span v-else>{{ t('monitor.bulkApplyInterval') }}</span>
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm h-10 rounded-xl border-white/10 bg-transparent"
+                :disabled="bulkUpdating"
+                @click="clearSelection"
+              >
+                {{ t('monitor.clearSelection') }}
+              </button>
+            </div>
+            <p v-if="bulkError" class="w-full text-xs text-error">
+              {{ bulkError }}
             </p>
           </div>
-          <button
-            type="button"
-            class="icon-btn h-10 w-10 shrink-0"
-            :disabled="bulkChecking || filteredPlaylists.length === 0"
-            :title="t('monitor.checkAll')"
-            @click="onCheckAll"
-          >
-            <span
-              v-if="bulkChecking"
-              class="loading loading-spinner loading-sm"
-            />
-            <Icon v-else icon="clarity:refresh-line" class="h-4 w-4" />
-          </button>
         </div>
 
         <div class="monitor-list-scroll">
@@ -275,9 +384,25 @@
             <li
               v-for="pl in filteredPlaylists"
               :key="pl.id"
-              class="monitor-card rounded-2xl border border-white/10 bg-base-100/55 p-3 shadow-lg shadow-black/10"
+              class="monitor-card rounded-2xl border bg-base-100/55 p-3 shadow-lg shadow-black/10"
+              :class="
+                isSelected(pl.id)
+                  ? 'border-primary/50 ring-1 ring-primary/30'
+                  : 'border-white/10'
+              "
             >
               <div class="flex gap-3 min-w-0 overflow-hidden">
+                <label
+                  class="flex h-20 w-8 shrink-0 items-start justify-center pt-1"
+                >
+                  <input
+                    type="checkbox"
+                    class="checkbox checkbox-sm checkbox-primary"
+                    :checked="isSelected(pl.id)"
+                    :aria-label="t('monitor.selectItem', { name: pl.name })"
+                    @change="toggleSelected(pl.id, $event.target.checked)"
+                  />
+                </label>
                 <CoverImage
                   :src="coverForItem(pl).src"
                   :fallbacks="coverForItem(pl).fallbacks"
@@ -313,6 +438,15 @@
                     </span>
                   </div>
                   <div class="space-y-1 text-xs text-base-content/50">
+                    <p
+                      v-if="isAdmin && ownerLabel(pl)"
+                      class="flex items-center gap-1"
+                    >
+                      <Icon icon="clarity:user-line" class="h-3 w-3" />
+                      <span>
+                        {{ t('monitor.ownedBy', { name: ownerLabel(pl) }) }}
+                      </span>
+                    </p>
                     <p class="flex items-center gap-1">
                       <Icon icon="clarity:refresh-line" class="h-3 w-3" />
                       <span>
@@ -360,16 +494,13 @@
                   class="select select-sm h-11 min-w-0 rounded-xl border border-white/10 bg-base-100/80 text-sm focus:border-primary/60"
                   @change="onIntervalDraftChange(pl, $event)"
                 >
-                  <option :value="15">{{ t('monitor.short15') }}</option>
-                  <option :value="30">{{ t('monitor.short30') }}</option>
-                  <option :value="60">{{ t('monitor.short1h') }}</option>
-                  <option :value="180">{{ t('monitor.short3h') }}</option>
-                  <option :value="360">{{ t('monitor.short6h') }}</option>
-                  <option :value="720">{{ t('monitor.short12h') }}</option>
-                  <option :value="1440">{{ t('monitor.short1d') }}</option>
-                  <option :value="10080">{{ t('monitor.short1w') }}</option>
-                  <option :value="20160">{{ t('monitor.short2w') }}</option>
-                  <option :value="43200">{{ t('monitor.short1mo') }}</option>
+                  <option
+                    v-for="option in intervalOptions"
+                    :key="`${pl.id}-${option.value}`"
+                    :value="option.value"
+                  >
+                    {{ t(option.shortKey) }}
+                  </option>
                 </select>
 
                 <button
@@ -458,14 +589,34 @@ import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { Icon } from '@iconify/vue'
 import Navbar from '/src/components/Navbar.vue'
 import CoverImage from '/src/components/CoverImage.vue'
-import monitorAPI from '/src/model/monitor.js'
+import monitorAPI, {
+  DEFAULT_MONITOR_INTERVAL_MINUTES,
+} from '/src/model/monitor.js'
 import API from '/src/model/api.js'
 import { removeMonitoredArtist } from '/src/model/monitoredArtists.js'
 import { useI18n } from '/src/i18n'
-import { AUTH_CHANGED_EVENT, authStatus } from '/src/model/authSession.js'
+import {
+  AUTH_CHANGED_EVENT,
+  authStatus,
+  useAuthSession,
+} from '/src/model/authSession.js'
 import { PROFILE_SYNCED_EVENT } from '/src/model/profileSync.js'
 
 const { t } = useI18n()
+const { isAdmin, user } = useAuthSession()
+
+const intervalOptions = [
+  { value: 15, everyKey: 'monitor.every15', shortKey: 'monitor.short15' },
+  { value: 30, everyKey: 'monitor.every30', shortKey: 'monitor.short30' },
+  { value: 60, everyKey: 'monitor.every1h', shortKey: 'monitor.short1h' },
+  { value: 180, everyKey: 'monitor.every3h', shortKey: 'monitor.short3h' },
+  { value: 360, everyKey: 'monitor.every6h', shortKey: 'monitor.short6h' },
+  { value: 720, everyKey: 'monitor.every12h', shortKey: 'monitor.short12h' },
+  { value: 1440, everyKey: 'monitor.every1d', shortKey: 'monitor.short1d' },
+  { value: 10080, everyKey: 'monitor.every1w', shortKey: 'monitor.short1w' },
+  { value: 20160, everyKey: 'monitor.every2w', shortKey: 'monitor.short2w' },
+  { value: 43200, everyKey: 'monitor.every1mo', shortKey: 'monitor.short1mo' },
+]
 
 const playlists = ref([])
 const loading = ref(false)
@@ -474,7 +625,7 @@ const adding = ref(false)
 const addError = ref('')
 const newUrl = ref('')
 const newKind = ref('artist')
-const newInterval = ref(60)
+const newInterval = ref(DEFAULT_MONITOR_INTERVAL_MINUTES)
 const selectedTarget = ref(null)
 const targetSearchResults = ref([])
 const targetSearchLoading = ref(false)
@@ -483,6 +634,11 @@ let targetSearchTimer = 0
 let targetSearchSeq = 0
 const checking = ref({})
 const bulkChecking = ref(false)
+const bulkUpdating = ref(false)
+const bulkError = ref('')
+const bulkInterval = ref(DEFAULT_MONITOR_INTERVAL_MINUTES)
+const selectedIdSet = ref(new Set())
+const ownerFilter = ref('all')
 const applyingInterval = ref({})
 const intervalDrafts = ref({})
 const intervalErrors = ref({})
@@ -515,9 +671,42 @@ const showTargetResults = computed(
     targetSearchResults.value.length > 0 ||
     showNoTargetResults.value
 )
-const filteredPlaylists = computed(() =>
-  playlists.value.filter((pl) => pl.kind === newKind.value)
-)
+const ownerProfiles = computed(() => {
+  const profiles = Array.isArray(authStatus.value.profiles)
+    ? authStatus.value.profiles
+    : []
+  return profiles
+    .filter((profile) => profile?.id != null)
+    .map((profile) => ({
+      id: Number(profile.id),
+      username: profile.username || '',
+      display_name: profile.display_name || profile.username || '',
+    }))
+    .sort((a, b) =>
+      String(a.display_name).localeCompare(String(b.display_name))
+    )
+})
+
+const filteredPlaylists = computed(() => {
+  const kind = newKind.value
+  const filter = ownerFilter.value
+  const myId = Number(user.value?.id || 0)
+  return playlists.value.filter((pl) => {
+    if (pl.kind !== kind) return false
+    if (!isAdmin.value || filter === 'all') return true
+    const ownerId = Number(pl.owner_id ?? pl.user_id ?? 0)
+    if (filter === 'mine') return ownerId === myId || ownerId === 0
+    return ownerId === Number(filter)
+  })
+})
+
+const selectedIds = computed(() => Array.from(selectedIdSet.value))
+
+const allFilteredSelected = computed(() => {
+  const items = filteredPlaylists.value
+  if (!items.length) return false
+  return items.every((item) => selectedIdSet.value.has(item.id))
+})
 
 function isSpotifyMonitorUrl(value) {
   return /^https?:\/\/open\.spotify\.com\/(artist|playlist)\//i.test(
@@ -607,7 +796,9 @@ async function load() {
     loading.value = true
   }
   try {
-    const res = await monitorAPI.listMonitoredPlaylists()
+    const res = await monitorAPI.listMonitoredPlaylists({
+      allUsers: isAdmin.value,
+    })
     setPlaylists(res.data || [])
     if (res.fromCache && res.refresh) {
       loading.value = false
@@ -632,20 +823,120 @@ function setPlaylists(items) {
   const drafts = {}
   const errors = {}
   const actions = {}
+  const validIds = new Set()
   for (const pl of items) {
-    drafts[pl.id] = Number(pl.interval_minutes) || 60
+    validIds.add(pl.id)
+    drafts[pl.id] =
+      Number(pl.interval_minutes) || DEFAULT_MONITOR_INTERVAL_MINUTES
     errors[pl.id] = ''
     actions[pl.id] = ''
   }
   intervalDrafts.value = drafts
   intervalErrors.value = errors
   actionErrors.value = actions
+  selectedIdSet.value = new Set(
+    [...selectedIdSet.value].filter((id) => validIds.has(id))
+  )
 }
 
 function draftInterval(pl) {
   const draft = intervalDrafts.value[pl.id]
-  if (draft === undefined) return Number(pl.interval_minutes) || 60
+  if (draft === undefined) {
+    return Number(pl.interval_minutes) || DEFAULT_MONITOR_INTERVAL_MINUTES
+  }
   return Number(draft)
+}
+
+function ownerLabel(pl) {
+  const name = String(pl?.owner_name || '').trim()
+  if (name) return name
+  const ownerId = Number(pl?.owner_id ?? pl?.user_id ?? 0)
+  if (!ownerId) return ''
+  const profile = ownerProfiles.value.find((item) => item.id === ownerId)
+  return profile?.display_name || profile?.username || ''
+}
+
+function isSelected(id) {
+  return selectedIdSet.value.has(id)
+}
+
+function toggleSelected(id, checked) {
+  const next = new Set(selectedIdSet.value)
+  if (checked) next.add(id)
+  else next.delete(id)
+  selectedIdSet.value = next
+  bulkError.value = ''
+}
+
+function clearSelection() {
+  selectedIdSet.value = new Set()
+  bulkError.value = ''
+}
+
+function toggleSelectAllFiltered() {
+  const items = filteredPlaylists.value
+  if (!items.length) return
+  if (allFilteredSelected.value) {
+    const next = new Set(selectedIdSet.value)
+    for (const item of items) next.delete(item.id)
+    selectedIdSet.value = next
+  } else {
+    selectedIdSet.value = new Set([
+      ...selectedIdSet.value,
+      ...items.map((item) => item.id),
+    ])
+  }
+  bulkError.value = ''
+}
+
+function mergeUpdatedItems(updated) {
+  if (!Array.isArray(updated) || !updated.length) return
+  const byId = new Map(updated.map((item) => [item.id, item]))
+  playlists.value = playlists.value.map((item) =>
+    byId.has(item.id) ? { ...item, ...byId.get(item.id) } : item
+  )
+  for (const item of updated) {
+    intervalDrafts.value = {
+      ...intervalDrafts.value,
+      [item.id]:
+        Number(item.interval_minutes) || DEFAULT_MONITOR_INTERVAL_MINUTES,
+    }
+  }
+}
+
+async function onBulkEnabled(enabled) {
+  const ids = selectedIds.value
+  if (!ids.length || bulkUpdating.value) return
+  bulkUpdating.value = true
+  bulkError.value = ''
+  try {
+    const res = await monitorAPI.bulkUpdateMonitoredPlaylists(ids, {
+      enabled: Boolean(enabled),
+    })
+    mergeUpdatedItems(res.data?.updated || [])
+  } catch (err) {
+    bulkError.value = err?.response?.data?.detail || t('monitor.failedBulk')
+  } finally {
+    bulkUpdating.value = false
+  }
+}
+
+async function onBulkInterval() {
+  const ids = selectedIds.value
+  const minutes = Number(bulkInterval.value)
+  if (!ids.length || !Number.isFinite(minutes) || bulkUpdating.value) return
+  bulkUpdating.value = true
+  bulkError.value = ''
+  try {
+    const res = await monitorAPI.bulkUpdateMonitoredPlaylists(ids, {
+      interval_minutes: minutes,
+    })
+    mergeUpdatedItems(res.data?.updated || [])
+  } catch (err) {
+    bulkError.value = err?.response?.data?.detail || t('monitor.failedBulk')
+  } finally {
+    bulkUpdating.value = false
+  }
 }
 
 function onIntervalDraftChange(pl, event) {
@@ -840,17 +1131,30 @@ function timeAgo(isoString) {
 }
 
 let lastMonitorUserId = authStatus.value.user?.id ?? null
+let lastAdmin = Boolean(authStatus.value.user?.is_admin)
 
 function onAuthChanged() {
   const nextId = authStatus.value.user?.id ?? null
-  if (nextId === lastMonitorUserId) return
+  const nextAdmin = Boolean(authStatus.value.user?.is_admin)
+  if (nextId === lastMonitorUserId && nextAdmin === lastAdmin) return
   lastMonitorUserId = nextId
+  lastAdmin = nextAdmin
+  ownerFilter.value = 'all'
+  clearSelection()
   if (nextId == null) {
     setPlaylists([])
     return
   }
   void load()
 }
+
+watch(newKind, () => {
+  clearSelection()
+})
+
+watch(ownerFilter, () => {
+  clearSelection()
+})
 
 onMounted(() => {
   void load()

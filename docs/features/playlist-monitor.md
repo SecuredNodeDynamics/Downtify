@@ -30,16 +30,16 @@ Tracks that were already in the playlist when you added it are skipped — only 
 |-------|---------|----------|
 | Every 15 min | 15 | Frequently updated playlists |
 | Every 30 min | 30 | |
-| Every hour | 60 (default) | Most playlists |
+| Every hour | 60 | Busy charts |
 | Every 3 hours | 180 | |
 | Every 6 hours | 360 | |
 | Every 12 hours | 720 | |
 | Every day | 1 440 | Slowly changing playlists |
-| Every week | 10 080 | Playlists updated weekly |
+| Every week | 10 080 (default) | Typical household monitoring |
 | Every 2 weeks | 20 160 | |
 | Every month | 43 200 | Archive or rarely updated playlists |
 
-You can change the interval of an existing playlist at any time from the monitor card without removing and re-adding it.
+You can change the interval of an existing playlist at any time from the monitor card without removing and re-adding it. Select several cards to **bulk pause**, **bulk resume**, or apply one period to the whole selection.
 
 ## Managing monitored playlists
 
@@ -47,7 +47,10 @@ From the Monitor page you can:
 
 - **Pause / Resume** — temporarily disable a playlist without removing it
 - **Force check** — trigger an immediate check outside the scheduled interval
+- **Bulk edit** — select many monitors and pause, resume, or change their period together
 - **Remove** — stop monitoring a playlist and delete its record (downloaded files are kept)
+
+Admins can also open every household profile’s monitors, filter by owner, and pause or resume someone else’s watched artists and playlists.
 
 ## Per-track metadata enrichment
 
