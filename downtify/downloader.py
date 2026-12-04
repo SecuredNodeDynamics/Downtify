@@ -157,14 +157,10 @@ def _audio_album_key(path: Path) -> str:
     return ''
 
 
-_DEFAULT_YT_PLAYER_CLIENTS = (
-    'ios',
-    'android',
-    'web_embedded',
-    'mweb',
-    'web',
-    'tv',
-)
+# Follow yt-dlp's maintained client set (`default`) so YouTube PO-token / SABR
+# workarounds land automatically with each yt-dlp upgrade. Override with
+# DOWNTIFY_YT_PLAYER_CLIENTS only when debugging a specific client.
+_DEFAULT_YT_PLAYER_CLIENTS = ('default',)
 
 _SUPPRESSED_YT_WARNING_FRAGMENTS = (
     'GVS PO Token which was not provided',
@@ -236,6 +232,12 @@ def _base_ytdlp_opts() -> dict[str, Any]:
         ydl_opts['cookiesfrombrowser'] = (
             (parts[0],) if len(parts) == 1 else (parts[0], parts[1])
         )
+
+    po_token = os.getenv('DOWNTIFY_YT_PO_TOKEN', '').strip()
+    if po_token:
+        tokens = [part.strip() for part in po_token.split(',') if part.strip()]
+        if tokens:
+            ydl_opts['extractor_args']['youtube']['po_token'] = tokens
 
     # On platforms where ffmpeg is not on PATH (e.g. the embedded Android
     # build, which bundles its own binary) the location can be provided

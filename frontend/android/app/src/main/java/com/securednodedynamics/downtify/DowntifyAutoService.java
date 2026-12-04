@@ -432,6 +432,18 @@ public class DowntifyAutoService extends MediaLibraryService {
         LibrarySnapshot current = library();
         if (ROOT_ID.equals(parentId)) {
             List<MediaItem> roots = new ArrayList<>();
+            if (current.tracks.isEmpty()) {
+                roots.add(
+                    browsable(
+                        TRACKS_ID,
+                        "No local tracks yet",
+                        "Android Auto reads on-device music. Use Downtify in On-device mode, or wait for a local scan to finish.",
+                        false,
+                        MediaMetadata.MEDIA_TYPE_FOLDER_MIXED
+                    )
+                );
+                return roots;
+            }
             roots.add(
                 browsable(
                     ARTISTS_ID,

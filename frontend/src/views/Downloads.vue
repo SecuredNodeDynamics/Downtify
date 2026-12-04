@@ -1587,6 +1587,27 @@ async function refreshFromHeader() {
   }
 }
 
+async function waitForLibraryBuild({ timeoutMs = 90000 } = {}) {
+  const started = Date.now()
+  while (Date.now() - started < timeoutMs) {
+    try {
+      const status = await API.getLibraryFilesStatus()
+      const building = Boolean(status?.data?.building || status?.data?.dirty)
+      const count = Number(status?.data?.count) || 0
+      if (count > 0) {
+        const res = await API.getLibraryFiles()
+        const items = Array.isArray(res.data) ? res.data : []
+        if (items.length) return items
+      }
+      if (!building && count === 0) return []
+    } catch {
+      // Keep waiting through brief network errors while the cache builds.
+    }
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+  }
+  return []
+}
+
 async function refresh({ background = false, force = false } = {}) {
   const hadCache = files.value.length > 0 || hydrateLibraryFromSession()
   if (!background) {
@@ -1601,10 +1622,13 @@ async function refresh({ background = false, force = false } = {}) {
       return
     }
 
-    const items = await fetchLibraryItems(
+    let items = await fetchLibraryItems(
       () => API.getLibraryFiles().then((res) => res.data || []),
       { preferPrefetch: true }
     )
+    if (items.length === 0) {
+      items = await waitForLibraryBuild()
+    }
     if (items.length > 0) {
       applyLibraryData(items)
       return

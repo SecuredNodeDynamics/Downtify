@@ -3,7 +3,7 @@ name = "downtify"
 version = "2.12.20"
 description = "Download your Spotify playlists and songs along with album art and metadata in a self-hosted way via Docker"
 readme = "README.md"
-requires-python = ">=3.10,<3.14"
+requires-python = ">=3.11,<3.14"
 dependencies = [
     "fastapi>=0.110",
     "load-dotenv>=0.1.0",
@@ -13,7 +13,7 @@ dependencies = [
     "requests>=2.34.1",
     "uvicorn>=0.48.0",
     "websockets>=12.0",
-    "yt-dlp>=2026.2.4",
+    "yt-dlp==2026.11.23",
     "ytmusicapi>=1.10",
 ]
 

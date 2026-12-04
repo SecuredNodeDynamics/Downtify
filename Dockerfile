@@ -51,6 +51,7 @@ WORKDIR /downtify
 RUN apk add --no-cache \
     docker-cli \
     ffmpeg \
+    nodejs \
     shadow \
     su-exec \
     tini

@@ -794,6 +794,10 @@ function getLibraryFiles({ refresh = false } = {}) {
   })
 }
 
+function getLibraryFilesStatus() {
+  return API.get('/api/library/files/status', { timeout: 10000 })
+}
+
 function getLibraryStats() {
   return API.get('/api/library/stats')
 }
@@ -1257,6 +1261,7 @@ export default {
   remoteCoverSources,
   listDownloads,
   getLibraryFiles,
+  getLibraryFilesStatus,
   getLibraryStats,
   getSimilarArtists,
   getLibraryLyrics,

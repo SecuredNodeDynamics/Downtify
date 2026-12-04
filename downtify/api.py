@@ -2458,6 +2458,19 @@ def get_library_stats() -> dict[str, Any]:
     return _library_stats(_active_download_dir_or_default())
 
 
+@router.get('/api/library/files/status')
+def get_library_files_status() -> dict[str, Any]:
+    cache = state.library_files_cache
+    items = cache.get('items') or []
+    return {
+        'building': bool(cache.get('building')),
+        'dirty': bool(state.library_files_dirty),
+        'count': len(items),
+        'built_at': float(cache.get('built_at') or 0.0),
+        'root': str(cache.get('root') or ''),
+    }
+
+
 @router.get('/api/library/files')
 def get_library_files(
     refresh: bool = Query(False),
@@ -2841,11 +2854,10 @@ async def _refresh_library_files_cache() -> None:
         'building': True,
     }
     try:
-        items = await asyncio.to_thread(
-            list_library_files,
-            download_dir,
-            fetch_missing_genres=False,
-        )
+        # Prefer the fast path for the browsable library cache. A full
+        # mutagen pass over a large NFS music tree saturates IO and makes the
+        # UI look frozen even when the walk runs off-thread.
+        items = await asyncio.to_thread(list_library_files_fast, download_dir)
         state.library_files_cache = {
             'root': root_key,
             'items': items,
