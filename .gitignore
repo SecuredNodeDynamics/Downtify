@@ -315,3 +315,5 @@ data/settings.json
 # Desktop PyInstaller / installer output
 dist/desktop/
 build/desktop/
+cookies.txt
+**/cookies.txt

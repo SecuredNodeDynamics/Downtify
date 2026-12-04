@@ -218,6 +218,15 @@ def _yt_js_runtimes() -> dict[str, dict[str, Any]]:
     return runtimes or {'node': {}}
 
 
+def _yt_remote_components() -> list[str]:
+    """Enable yt-dlp EJS challenge scripts (needed for current YouTube SABR)."""
+
+    raw = os.getenv('DOWNTIFY_YT_REMOTE_COMPONENTS', 'ejs:github').strip()
+    if raw.lower() in {'0', 'false', 'no', 'off', 'none'}:
+        return []
+    return [part.strip() for part in raw.split(',') if part.strip()]
+
+
 def _base_ytdlp_opts() -> dict[str, Any]:
     ydl_opts: dict[str, Any] = {
         'format': 'bestaudio/best',
@@ -236,6 +245,9 @@ def _base_ytdlp_opts() -> dict[str, Any]:
         'sleep_interval_requests': 1,
         'js_runtimes': _yt_js_runtimes(),
     }
+    remote_components = _yt_remote_components()
+    if remote_components:
+        ydl_opts['remote_components'] = remote_components
 
     if os.getenv('DOWNTIFY_FORCE_IPV4', '').strip() in {
         '1',
