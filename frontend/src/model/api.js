@@ -1005,6 +1005,11 @@ function importCookiesFromBrowser(browser) {
   return API.post('/api/cookies/import-browser', { browser })
 }
 
+function youtubeSignIn() {
+  // Interactive browser window can sit open for several minutes.
+  return API.post('/api/cookies/youtube-signin', null, { timeout: 660000 })
+}
+
 function getSettings() {
   return API.get('/api/settings', { params: { client_id: sessionID } })
 }
@@ -1343,6 +1348,7 @@ export default {
   deleteCookies,
   checkCookies,
   importCookiesFromBrowser,
+  youtubeSignIn,
   getSettings,
   setSettings,
   getJellyfinLibraries,

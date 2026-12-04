@@ -14,12 +14,14 @@ const status = ref({
   // Last keep-alive result (downtify/cookie_refresh.py).
   health: { state: 'unknown' },
   browser_import: { available: false, browsers: [] },
+  youtube_signin: { available: false, browser: null, display: false },
 })
 
 const loading = ref(false)
 const busy = ref(false)
 const checking = ref(false)
 const importing = ref(false)
+const signingIn = ref(false)
 const error = ref('')
 const warnings = ref([])
 
@@ -38,6 +40,10 @@ const browserImportAvailable = computed(
     Boolean(status.value.browser_import?.available) &&
     importBrowsers.value.length > 0 &&
     canWrite.value
+)
+
+const youtubeSignInAvailable = computed(
+  () => Boolean(status.value.youtube_signin?.available) && canWrite.value
 )
 
 function detailOf(err, fallback) {
@@ -108,6 +114,33 @@ async function importFromBrowser(browser) {
   }
 }
 
+async function signInWithYouTube() {
+  signingIn.value = true
+  error.value = ''
+  warnings.value = []
+  try {
+    const res = await API.youtubeSignIn()
+    const { warnings: signInWarnings, ...rest } = res.data
+    status.value = {
+      replaceable: true,
+      browser_import: status.value.browser_import,
+      youtube_signin: status.value.youtube_signin,
+      ...rest,
+    }
+    warnings.value = signInWarnings || []
+    setTimeout(refresh, 5000)
+    return true
+  } catch (err) {
+    error.value = detailOf(
+      err,
+      'Could not complete YouTube sign-in. Keep the browser window open and finish signing in.'
+    )
+    return false
+  } finally {
+    signingIn.value = false
+  }
+}
+
 async function remove() {
   busy.value = true
   error.value = ''
@@ -153,14 +186,17 @@ export function useCookiesManager() {
     busy,
     checking,
     importing,
+    signingIn,
     error,
     warnings,
     canWrite,
     importBrowsers,
     browserImportAvailable,
+    youtubeSignInAvailable,
     refresh,
     upload,
     importFromBrowser,
+    signInWithYouTube,
     remove,
     check,
   }

@@ -621,7 +621,7 @@
 
           <div
             v-if="
-              !cookiesBrowserImportAvailable &&
+              cookiesCanWrite &&
               (!cookiesStatus.configured ||
                 cookiesStatus.health?.state === 'signed_out' ||
                 cookiesStatus.health?.state === 'no_account')
@@ -631,49 +631,43 @@
             <p
               class="text-[11px] font-semibold uppercase tracking-wider text-primary/80"
             >
-              {{ t('settings.cookiesSyncTitle') }}
+              {{ t('settings.cookiesSignInTitle') }}
             </p>
             <p class="mt-1 text-[11px] text-base-content/55 text-pretty">
-              {{ t('settings.cookiesSyncHint') }}
+              {{ t('settings.cookiesSignInHint') }}
             </p>
-            <ol
-              class="mt-1.5 list-decimal space-y-1 pl-4 text-[11px] text-base-content/55 text-pretty"
-            >
-              <li>{{ t('settings.cookiesSyncStep1') }}</li>
-              <li>{{ t('settings.cookiesSyncStep2') }}</li>
-              <li>{{ t('settings.cookiesSyncStep3') }}</li>
-            </ol>
-            <pre
-              class="mt-2 overflow-x-auto rounded-lg border border-white/10 bg-base-100/80 p-2 font-mono text-[10px] leading-relaxed text-base-content/70 whitespace-pre-wrap"
-            >{{ t('settings.cookiesSyncCommand') }}</pre>
             <button
+              v-if="cookiesYoutubeSignInAvailable"
               type="button"
-              class="btn btn-ghost btn-xs mt-1"
-              @click="onCookiesSyncCopy"
+              class="btn btn-primary btn-sm mt-2"
+              :disabled="cookiesBusy || cookiesImporting || cookiesSigningIn"
+              @click="onCookiesYouTubeSignIn"
             >
-              {{ t('settings.cookiesSyncCopy') }}
+              <span
+                v-if="cookiesSigningIn"
+                class="loading loading-spinner loading-xs"
+              />
+              {{
+                cookiesSigningIn
+                  ? t('settings.cookiesSignInWaiting')
+                  : t('settings.cookiesSignInButton')
+              }}
             </button>
-          </div>
-
-          <div
-            v-else-if="
-              !cookiesStatus.configured ||
-              cookiesStatus.health?.state === 'signed_out'
-            "
-            class="mb-2 rounded-xl border border-white/10 bg-base-100/60 px-3 py-2.5"
-          >
-            <p
-              class="text-[11px] font-semibold uppercase tracking-wider text-base-content/45"
-            >
-              {{ t('settings.cookiesStepsTitle') }}
-            </p>
-            <ol
-              class="mt-1.5 list-decimal space-y-1 pl-4 text-[11px] text-base-content/55 text-pretty"
-            >
-              <li>{{ t('settings.cookiesStep1') }}</li>
-              <li>{{ t('settings.cookiesStep2') }}</li>
-              <li>{{ t('settings.cookiesStep3') }}</li>
-            </ol>
+            <template v-else>
+              <p class="mt-1.5 text-[11px] text-base-content/55 text-pretty">
+                {{ t('settings.cookiesSignInRemoteHint') }}
+              </p>
+              <pre
+                class="mt-2 overflow-x-auto rounded-lg border border-white/10 bg-base-100/80 p-2 font-mono text-[10px] leading-relaxed text-base-content/70 whitespace-pre-wrap"
+              >{{ t('settings.cookiesSignInCommand') }}</pre>
+              <button
+                type="button"
+                class="btn btn-ghost btn-xs mt-1"
+                @click="onCookiesSignInCopy"
+              >
+                {{ t('settings.cookiesSignInCopy') }}
+              </button>
+            </template>
           </div>
 
           <div
@@ -1891,11 +1885,13 @@ const {
   busy: cookiesBusy,
   checking: cookiesChecking,
   importing: cookiesImporting,
+  signingIn: cookiesSigningIn,
   error: cookiesError,
   warnings: cookiesWarnings,
   canWrite: cookiesCanWrite,
   importBrowsers: cookiesImportBrowsers,
   browserImportAvailable: cookiesBrowserImportAvailable,
+  youtubeSignInAvailable: cookiesYoutubeSignInAvailable,
 } = cookies
 const cookiesPicker = ref(null)
 const {
@@ -2765,13 +2761,17 @@ async function onCookiesImport(browser) {
   await cookies.importFromBrowser(browser)
 }
 
-async function onCookiesSyncCopy() {
-  const text = t('settings.cookiesSyncCommand')
+async function onCookiesSignInCopy() {
+  const text = t('settings.cookiesSignInCommand')
   try {
     await navigator.clipboard.writeText(text)
   } catch {
     // Clipboard may be blocked; the command stays visible to copy manually.
   }
+}
+
+async function onCookiesYouTubeSignIn() {
+  await cookies.signInWithYouTube()
 }
 
 async function onCookiesRemove() {

@@ -238,6 +238,11 @@
                 type="button"
                 class="icon-btn h-10 w-10"
                 :disabled="filteredPlaylists.length === 0"
+                :aria-label="
+                  allFilteredSelected
+                    ? t('monitor.clearSelection')
+                    : t('monitor.selectAll')
+                "
                 :title="
                   allFilteredSelected
                     ? t('monitor.clearSelection')
@@ -248,10 +253,10 @@
                 <Icon
                   :icon="
                     allFilteredSelected
-                      ? 'clarity:checkbox-list-line'
-                      : 'clarity:checkbox-line'
+                      ? 'clarity:success-standard-line'
+                      : 'clarity:checkbox-list-line'
                   "
-                  class="h-4 w-4"
+                  class="h-5 w-5"
                 />
               </button>
               <button
@@ -723,18 +728,25 @@ const filteredPlaylists = computed(() => {
   const needle = listSearchActive.value
     ? trimmedTargetQuery.value.toLocaleLowerCase()
     : ''
-  return playlists.value.filter((pl) => {
-    if (pl.kind !== kind) return false
-    if (needle) {
-      const name = String(pl.name || '').toLocaleLowerCase()
-      const url = String(pl.url || '').toLocaleLowerCase()
-      if (!name.includes(needle) && !url.includes(needle)) return false
-    }
-    if (!isAdmin.value || filter === 'all') return true
-    const ownerId = Number(pl.owner_id ?? pl.user_id ?? 0)
-    if (filter === 'mine') return ownerId === myId || ownerId === 0
-    return ownerId === Number(filter)
-  })
+  return playlists.value
+    .filter((pl) => {
+      if (pl.kind !== kind) return false
+      if (needle) {
+        const name = String(pl.name || '').toLocaleLowerCase()
+        const url = String(pl.url || '').toLocaleLowerCase()
+        if (!name.includes(needle) && !url.includes(needle)) return false
+      }
+      if (!isAdmin.value || filter === 'all') return true
+      const ownerId = Number(pl.owner_id ?? pl.user_id ?? 0)
+      if (filter === 'mine') return ownerId === myId || ownerId === 0
+      return ownerId === Number(filter)
+    })
+    .sort((a, b) =>
+      String(a.name || '').localeCompare(String(b.name || ''), undefined, {
+        sensitivity: 'base',
+        numeric: true,
+      })
+    )
 })
 
 const selectedIds = computed(() => Array.from(selectedIdSet.value))

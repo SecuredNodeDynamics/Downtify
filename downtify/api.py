@@ -5788,6 +5788,43 @@ async def import_cookies_browser_endpoint(request: Request) -> dict[str, Any]:
     return {**store.status(), 'warnings': warnings}
 
 
+@router.post('/api/cookies/youtube-signin')
+async def youtube_signin_endpoint(request: Request) -> dict[str, Any]:
+    """Open a real browser window for YouTube login and store the session.
+
+    This is not OAuth and not an embedded fake popup — it launches Firefox
+    or Chromium with a temporary profile, waits for a real youtube.com
+    login, then saves the jar. Requires a graphical display on this host.
+    """
+
+    _require_admin(request)
+    store = _require_cookies_store()
+    forbidden = _cookies_write_forbidden(store)
+    if forbidden:
+        raise HTTPException(status_code=409, detail=forbidden)
+
+    from .youtube_signin import YouTubeSignInError, interactive_youtube_signin
+
+    try:
+        content = await asyncio.to_thread(
+            interactive_youtube_signin, timeout_seconds=600
+        )
+        warnings = await asyncio.to_thread(store.save, content)
+    except YouTubeSignInError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except InvalidCookiesFile as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        logger.exception('Failed to store YouTube sign-in cookies')
+        raise HTTPException(
+            status_code=500, detail=f'Could not save the file: {exc}'
+        ) from exc
+    asyncio.create_task(
+        asyncio.to_thread(cookie_refresh.refresh_cookies, store)
+    )
+    return {**store.status(), 'warnings': warnings}
+
+
 @router.post('/api/cookies/check')
 async def check_cookies_endpoint(request: Request) -> dict[str, Any]:
     """Run the cookie keep-alive now and report whether YouTube still

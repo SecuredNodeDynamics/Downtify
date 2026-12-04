@@ -897,17 +897,27 @@ export default {
       'Importa desde ese navegador abajo — o sube un archivo cookies.txt de una extensión.',
     cookiesStep3:
       'Espera a que el estado diga Sesión iniciada. Después Downtify mantiene la sesión.',
-    cookiesSyncTitle: 'Sincronización automática (recomendado)',
+    cookiesSignInTitle: 'Iniciar sesión en YouTube',
+    cookiesSignInHint:
+      'Los perfiles familiares no hacen esto. Abre una ventana real del navegador en youtube.com — no es un botón OAuth falso. Tras iniciar sesión, Downtify guarda la sesión y la mantiene.',
+    cookiesSignInButton: 'Iniciar sesión en YouTube',
+    cookiesSignInWaiting: 'Esperando el inicio de sesión en la ventana del navegador…',
+    cookiesSignInRemoteHint:
+      'Este host Docker no tiene pantalla. En un PC de casa con Firefox, ejecuta una vez el comando de abajo: abre YouTube y envía la sesión aquí.',
+    cookiesSignInCommand:
+      'export DOWNTIFY_URL=https://YOUR-DOWNTIFY-HOST\nexport DOWNTIFY_ADMIN_USER=admin\nexport DOWNTIFY_ADMIN_PASSWORD=\'your-password\'\npython scripts/youtube_signin.py',
+    cookiesSignInCopy: 'Copiar comando',
+    cookiesSyncTitle: 'Sincronización automática (opcional)',
     cookiesSyncHint:
-      'Los perfiles familiares no hacen esto. En un PC que permanezca conectado a YouTube, ejecuta la sincronización de cookies de Downtify cada hora: envía la sesión a este servidor. Sin exportar cookies.txt.',
+      'Para refrescar desde un perfil de Firefox siempre conectado, usa scripts/cookie_sync.py (ver docs). Keep-alive ya mantiene la sesión tras Iniciar sesión.',
     cookiesSyncStep1:
-      'En un PC de casa (no este host Docker), inicia sesión en youtube.com en Chrome.',
+      'En un PC de casa (no este host Docker), inicia sesión en youtube.com en Firefox (también valen Chrome, Edge, Brave u Opera).',
     cookiesSyncStep2:
       'Instala el repo de Downtify (o copia scripts/cookie_sync.py) y configura la URL del servidor y la contraseña de admin.',
     cookiesSyncStep3:
       'Programa el comando de abajo (Programador de tareas o cron). El estado aquí debería pasar a Sesión iniciada.',
     cookiesSyncCommand:
-      'export DOWNTIFY_URL=https://YOUR-DOWNTIFY-HOST\nexport DOWNTIFY_ADMIN_USER=admin\nexport DOWNTIFY_ADMIN_PASSWORD=\'your-password\'\npython scripts/cookie_sync.py --browser chrome --once',
+      'export DOWNTIFY_URL=https://YOUR-DOWNTIFY-HOST\nexport DOWNTIFY_ADMIN_USER=admin\nexport DOWNTIFY_ADMIN_PASSWORD=\'your-password\'\npython scripts/cookie_sync.py --browser firefox --once',
     cookiesSyncCopy: 'Copiar comando',
     cookiesUpload: 'Subir archivo',
     cookiesReplace: 'Reemplazar',

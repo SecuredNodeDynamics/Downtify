@@ -10,10 +10,10 @@ Examples:
   export DOWNTIFY_URL=https://downtify.example.com
   export DOWNTIFY_ADMIN_USER=admin
   export DOWNTIFY_ADMIN_PASSWORD='…'
-  python scripts/cookie_sync.py --browser chrome --once
+  python scripts/cookie_sync.py --browser firefox --once
 
   python scripts/cookie_sync.py --url http://192.168.1.10:30321 \\
-    --username admin --password secret --browser chrome --interval-minutes 60
+    --username admin --password secret --browser firefox --interval-minutes 60
 """
 
 from __future__ import annotations
@@ -63,9 +63,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         '--browser',
-        default=_env('DOWNTIFY_COOKIES_BROWSER', 'chrome'),
+        default=_env('DOWNTIFY_COOKIES_BROWSER', 'firefox'),
         choices=SUPPORTED_BROWSERS,
-        help='Browser profile to read (default: chrome)',
+        help='Browser profile to read (default: firefox)',
     )
     parser.add_argument(
         '--once',

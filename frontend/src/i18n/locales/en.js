@@ -870,17 +870,27 @@ export default {
     cookiesStep2:
       'Import from that browser below — or upload a cookies.txt file from a browser extension.',
     cookiesStep3: 'Wait until status shows Signed in. Downtify keeps the session fresh after that.',
-    cookiesSyncTitle: 'Automatic sync (recommended)',
+    cookiesSignInTitle: 'Sign in with YouTube',
+    cookiesSignInHint:
+      'Family profiles never do this. Opens a real browser window to youtube.com — not a fake OAuth button. After you sign in, Downtify saves the session and keeps it fresh.',
+    cookiesSignInButton: 'Sign in with YouTube',
+    cookiesSignInWaiting: 'Waiting for sign-in in the browser window…',
+    cookiesSignInRemoteHint:
+      'This Docker host has no browser display. On a home PC with Firefox, run the command below once — it opens YouTube, then sends the session here.',
+    cookiesSignInCommand:
+      'export DOWNTIFY_URL=https://YOUR-DOWNTIFY-HOST\nexport DOWNTIFY_ADMIN_USER=admin\nexport DOWNTIFY_ADMIN_PASSWORD=\'your-password\'\npython scripts/youtube_signin.py',
+    cookiesSignInCopy: 'Copy command',
+    cookiesSyncTitle: 'Automatic sync (optional)',
     cookiesSyncHint:
-      'Family users never do this. On any PC that stays signed into YouTube, run Downtify’s cookie sync once an hour — it pushes a fresh session to this server. No cookies.txt exports.',
+      'To refresh from an always-signed-in Firefox profile on a schedule, use scripts/cookie_sync.py (see docs). Keep-alive already maintains a session after Sign in.',
     cookiesSyncStep1:
-      'On a home PC (not this Docker host), sign in to youtube.com in Chrome.',
+      'On a home PC (not this Docker host), sign in to youtube.com in Firefox (Chrome, Edge, Brave, or Opera also work).',
     cookiesSyncStep2:
       'Install Downtify’s repo (or copy scripts/cookie_sync.py) and set your server URL plus admin password.',
     cookiesSyncStep3:
       'Schedule the command below (Task Scheduler or cron). Status here should become Signed in.',
     cookiesSyncCommand:
-      'export DOWNTIFY_URL=https://YOUR-DOWNTIFY-HOST\nexport DOWNTIFY_ADMIN_USER=admin\nexport DOWNTIFY_ADMIN_PASSWORD=\'your-password\'\npython scripts/cookie_sync.py --browser chrome --once',
+      'export DOWNTIFY_URL=https://YOUR-DOWNTIFY-HOST\nexport DOWNTIFY_ADMIN_USER=admin\nexport DOWNTIFY_ADMIN_PASSWORD=\'your-password\'\npython scripts/cookie_sync.py --browser firefox --once',
     cookiesSyncCopy: 'Copy command',
     cookiesUpload: 'Upload file',
     cookiesReplace: 'Replace',

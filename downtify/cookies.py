@@ -505,10 +505,13 @@ class CookiesStore:
 
     def status(self) -> dict[str, Any]:
         """Shape consumed by ``GET /api/cookies`` and the settings UI."""
+        from .youtube_signin import signin_status
+
         return {
             **self._file_status(),
             'health': dict(self.health),
             'browser_import': browser_import_status(),
+            'youtube_signin': signin_status(),
         }
 
     def _file_status(self) -> dict[str, Any]:
