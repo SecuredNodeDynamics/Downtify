@@ -77,25 +77,42 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _save_local(content: bytes) -> Path:
+    out = Path('youtube-cookies.txt')
+    out.write_bytes(content)
+    return out.resolve()
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    content: bytes | None = None
     try:
         print('Opening YouTube sign-in window…', flush=True)
         content = interactive_youtube_signin(
             timeout_seconds=float(args.timeout_seconds)
         )
         if args.local_only:
-            out = Path('youtube-cookies.txt')
-            out.write_bytes(content)
-            print(f'Saved {out.resolve()}', flush=True)
+            path = _save_local(content)
+            print(f'Saved {path}', flush=True)
             return 0
         token = login(args.url, args.username, args.password)
         status = upload_cookies(args.url, token, content)
         health = (status.get('health') or {}).get('state') or 'unknown'
         print(f'Uploaded YouTube session. Health: {health}', flush=True)
         return 0
-    except (CookieSyncError, YouTubeSignInError) as exc:
+    except YouTubeSignInError as exc:
         print(f'Error: {exc}', file=sys.stderr)
+        return 1
+    except CookieSyncError as exc:
+        print(f'Error: {exc}', file=sys.stderr)
+        if content:
+            path = _save_local(content)
+            print(
+                f'\nSaved cookies locally to {path}\n'
+                'Open Downtify Settings → YouTube connection → Replace and '
+                'upload that file (your browser can pass Cloudflare).',
+                flush=True,
+            )
         return 1
 
 

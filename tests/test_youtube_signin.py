@@ -10,6 +10,7 @@ import pytest
 from downtify.youtube_signin import (
     YouTubeSignInError,
     _firefox_auth_present,
+    _is_snap_firefox,
     display_available,
     signin_status,
 )
@@ -70,3 +71,35 @@ def test_interactive_signin_requires_display(monkeypatch):
     monkeypatch.setattr(mod, 'display_available', lambda: False)
     with pytest.raises(YouTubeSignInError, match='display'):
         mod.interactive_youtube_signin(timeout_seconds=1)
+
+
+def test_signin_workdir_is_under_home(monkeypatch, tmp_path: Path):
+    from downtify import youtube_signin as mod
+
+    monkeypatch.setattr(mod.Path, 'home', classmethod(lambda cls: tmp_path))
+    work = mod._signin_workdir()
+    assert work.is_dir()
+    assert str(work).startswith(str(tmp_path))
+
+
+def test_is_snap_firefox_detects_wrapper(tmp_path: Path):
+    wrapper = tmp_path / 'firefox'
+    wrapper.write_text(
+        '#!/bin/sh\n# require the firefox snap\nexec /snap/bin/firefox "$@"\n',
+        encoding='utf-8',
+    )
+    assert _is_snap_firefox(wrapper) is True
+
+
+def test_find_signin_browser_marks_snap_as_default_profile(monkeypatch, tmp_path):
+    from downtify import youtube_signin as mod
+
+    wrapper = tmp_path / 'firefox'
+    wrapper.write_text(
+        '#!/bin/sh\nrequire the firefox snap\n',
+        encoding='utf-8',
+    )
+    monkeypatch.setattr(mod, '_which', lambda names: wrapper if 'firefox' in names else None)
+    browser = mod.find_signin_browser()
+    assert browser is not None
+    assert browser['mode'] == 'default_profile'

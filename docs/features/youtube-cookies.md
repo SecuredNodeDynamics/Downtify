@@ -28,11 +28,14 @@ Google blocks OAuth and embedded “Sign in with Google” buttons for download 
 The container has no display. On a home PC with Firefox:
 
 ```bash
+cd /path/to/Downtify
 export DOWNTIFY_URL=https://your-downtify-host
 export DOWNTIFY_ADMIN_USER=admin
 export DOWNTIFY_ADMIN_PASSWORD='your-admin-password'
-python scripts/youtube_signin.py
+uv run python scripts/youtube_signin.py
 ```
+
+On Ubuntu, Firefox is often a **Snap**. Snap Firefox cannot open a separate Downtify login window (“already running / Profile Missing”). In that case the helper opens youtube.com in your **normal** Firefox and reads that profile after you sign in. Installing Chromium (or a non-Snap Firefox) restores the isolated login window.
 
 That opens YouTube locally, then uploads the session to your server. After status shows **Signed in**, you normally do not need to run it again — keep-alive maintains the jar. Re-run only if status returns to Signed out.
 

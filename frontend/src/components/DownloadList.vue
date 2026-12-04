@@ -1151,10 +1151,22 @@ async function retryAllFailedHistory() {
   }
 
   try {
-    await Promise.all(items.map((item) => API.retryHistoryItem(item.id)))
-    for (const item of items) {
-      markHistoryRetrying(item.id)
-    }
+    // Cap concurrency so Retry all cannot starve Health/API with a burst.
+    const limit = 3
+    let next = 0
+    const workers = Array.from(
+      { length: Math.min(limit, items.length) },
+      async () => {
+        while (next < items.length) {
+          const index = next
+          next += 1
+          const item = items[index]
+          await API.retryHistoryItem(item.id)
+          markHistoryRetrying(item.id)
+        }
+      }
+    )
+    await Promise.all(workers)
   } catch {
     historyError.value = t('failed.failedRetryAll')
   } finally {

@@ -34,6 +34,7 @@ import sys
 import threading
 import time
 import unicodedata
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -450,6 +451,9 @@ class AppState:
     active_download_keys: set[str] = set()
     active_download_keys_lock: threading.Lock = threading.Lock()
     download_semaphore: Optional[asyncio.Semaphore] = None
+    # Dedicated pool so yt-dlp / MusicBrainz work cannot starve FastAPI's
+    # default executor (Health, Settings, and page loads share that pool).
+    download_executor: Optional[ThreadPoolExecutor] = None
     metadata_scan: dict[str, Any] = {
         'status': 'idle',
         'limit': 100,
@@ -551,6 +555,7 @@ class AppState:
         'built_at': 0.0,
         'key': None,
     }
+    _health_rebuild_lock: threading.Lock = threading.Lock()
     local_artist_inventory_cache: dict[str, Any] = {
         'root': '',
         'data': None,
@@ -1359,33 +1364,73 @@ def _build_health_payload() -> dict[str, Any]:
     }
 
 
-def _cached_health_payload(max_age_seconds: float = 45.0) -> dict[str, Any]:
-    now = time.monotonic()
-    cache = state.health_cache
-    payload = cache.get('payload')
+def _health_cache_key() -> tuple[str, ...]:
     download_dir = _active_download_dir_or_default()
     database_dir = (
         state.settings_path.parent
         if state.settings_path is not None
         else Path('/data')
     )
-    key = (
+    return (
         str(download_dir),
         str(database_dir),
         state.version,
         _server_media_location(),
         _compose_host_media_location(),
     )
-    if (
-        payload is not None
-        and cache.get('key') == key
-        and now - float(cache.get('built_at') or 0) < max_age_seconds
-    ):
+
+
+def _store_health_payload(payload: dict[str, Any], key: tuple[str, ...]) -> None:
+    state.health_cache = {
+        'payload': payload,
+        'built_at': time.monotonic(),
+        'key': key,
+    }
+
+
+def _schedule_health_rebuild(key: tuple[str, ...]) -> None:
+    """Refresh health off the request path so page loads never wait on it."""
+
+    if not state._health_rebuild_lock.acquire(blocking=False):
+        return
+
+    def _rebuild() -> None:
+        try:
+            payload = _build_health_payload()
+            _store_health_payload(payload, key)
+        except Exception:
+            logger.opt(exception=True).warning('Health cache rebuild failed')
+        finally:
+            state._health_rebuild_lock.release()
+
+    threading.Thread(
+        target=_rebuild, name='downtify-health-rebuild', daemon=True
+    ).start()
+
+
+def _cached_health_payload(max_age_seconds: float = 45.0) -> dict[str, Any]:
+    now = time.monotonic()
+    cache = state.health_cache
+    payload = cache.get('payload')
+    key = _health_cache_key()
+    if payload is not None and cache.get('key') == key:
+        age = now - float(cache.get('built_at') or 0)
+        if age >= max_age_seconds:
+            # Serve stale immediately; rebuild in the background so a busy
+            # download queue cannot make /api/health time out.
+            _schedule_health_rebuild(key)
         return dict(payload)
 
-    payload = _build_health_payload()
-    state.health_cache = {'payload': payload, 'built_at': now, 'key': key}
-    return dict(payload)
+    # Cold cache: build once under the lock so concurrent Health tabs do not
+    # stampede SQLite / disk summary work.
+    with state._health_rebuild_lock:
+        cache = state.health_cache
+        payload = cache.get('payload')
+        if payload is not None and cache.get('key') == key:
+            return dict(payload)
+        payload = _build_health_payload()
+        _store_health_payload(payload, key)
+        return dict(payload)
 
 
 def _clean_version(value: Any) -> Optional[str]:
@@ -5266,7 +5311,7 @@ async def _run_download(
         try:
             async with sem if sem is not None else contextlib.nullcontext():
                 filename = await loop.run_in_executor(
-                    None,
+                    state.download_executor,
                     lambda: state.downloader.download(
                         song, progress, subdir=subdir
                     ),

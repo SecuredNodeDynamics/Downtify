@@ -905,7 +905,7 @@ export default {
     cookiesSignInRemoteHint:
       'Este host Docker no tiene pantalla. En un PC de casa con Firefox, ejecuta una vez el comando de abajo: abre YouTube y envía la sesión aquí.',
     cookiesSignInCommand:
-      'export DOWNTIFY_URL=https://YOUR-DOWNTIFY-HOST\nexport DOWNTIFY_ADMIN_USER=admin\nexport DOWNTIFY_ADMIN_PASSWORD=\'your-password\'\npython scripts/youtube_signin.py',
+      'cd /path/to/Downtify\nexport DOWNTIFY_URL=https://YOUR-DOWNTIFY-HOST\nexport DOWNTIFY_ADMIN_USER=admin\nexport DOWNTIFY_ADMIN_PASSWORD=\'your-password\'\nuv run python scripts/youtube_signin.py',
     cookiesSignInCopy: 'Copiar comando',
     cookiesSyncTitle: 'Sincronización automática (opcional)',
     cookiesSyncHint:

@@ -19,6 +19,16 @@ from downtify.cookies import (
     import_cookies_from_browser,
 )
 
+# Cloudflare / WAF often block Python-urllib's default User-Agent.
+_BROWSER_UA = (
+    'Mozilla/5.0 (X11; Linux x86_64; rv:133.0) Gecko/20100101 Firefox/133.0'
+)
+_DEFAULT_HEADERS = {
+    'User-Agent': _BROWSER_UA,
+    'Accept': 'application/json, text/plain, */*',
+    'Accept-Language': 'en-US,en;q=0.9',
+}
+
 
 class CookieSyncError(RuntimeError):
     """Plain-language failure for the sync CLI."""
@@ -47,7 +57,7 @@ def _request_json(
     timeout: float = 60,
 ) -> dict[str, Any]:
     data = None
-    headers = {'Accept': 'application/json'}
+    headers = dict(_DEFAULT_HEADERS)
     if body is not None:
         data = json.dumps(body).encode('utf-8')
         headers['Content-Type'] = 'application/json'
@@ -61,19 +71,42 @@ def _request_json(
                 return {}
             return json.loads(raw.decode('utf-8'))
     except urllib.error.HTTPError as exc:
-        detail = ''
-        try:
-            payload = json.loads(exc.read().decode('utf-8'))
-            detail = str(payload.get('detail') or payload)
-        except Exception:
-            detail = exc.reason or str(exc)
-        raise CookieSyncError(
-            f'{method} {url} failed ({exc.code}): {detail}'
-        ) from exc
+        raise CookieSyncError(_http_error_message(method, url, exc)) from exc
     except urllib.error.URLError as exc:
         raise CookieSyncError(
             f'Could not reach Downtify at {url}: {exc.reason}'
         ) from exc
+
+
+def _http_error_message(
+    method: str, url: str, exc: urllib.error.HTTPError
+) -> str:
+    body = ''
+    try:
+        raw = exc.read()
+        body = raw.decode('utf-8', errors='replace')
+    except Exception:
+        body = ''
+    detail = ''
+    try:
+        payload = json.loads(body) if body else {}
+        detail = str(payload.get('detail') or payload or '')
+    except Exception:
+        detail = (exc.reason or str(exc) or '').strip()
+    text = f'{method} {url} failed ({exc.code}): {detail or body[:200]}'
+    lowered = (detail + body).lower()
+    if exc.code in {403, 503} and (
+        'browser' in lowered
+        or 'cloudflare' in lowered
+        or 'attention required' in lowered
+        or 'cf-ray' in lowered
+    ):
+        text += (
+            ' Your reverse proxy/WAF (often Cloudflare Bot Fight) is blocking '
+            'this script. Allow the client, disable Bot Fight for /api/*, or '
+            'run with --local-only and upload the jar via Settings → Replace.'
+        )
+    return text
 
 
 def _request_bytes(
@@ -85,11 +118,9 @@ def _request_bytes(
     content_type: str,
     timeout: float = 60,
 ) -> dict[str, Any]:
-    headers = {
-        'Accept': 'application/json',
-        'Authorization': f'Bearer {token}',
-        'Content-Type': content_type,
-    }
+    headers = dict(_DEFAULT_HEADERS)
+    headers['Authorization'] = f'Bearer {token}'
+    headers['Content-Type'] = content_type
     req = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -98,15 +129,7 @@ def _request_bytes(
                 return {}
             return json.loads(raw.decode('utf-8'))
     except urllib.error.HTTPError as exc:
-        detail = ''
-        try:
-            payload = json.loads(exc.read().decode('utf-8'))
-            detail = str(payload.get('detail') or payload)
-        except Exception:
-            detail = exc.reason or str(exc)
-        raise CookieSyncError(
-            f'{method} {url} failed ({exc.code}): {detail}'
-        ) from exc
+        raise CookieSyncError(_http_error_message(method, url, exc)) from exc
     except urllib.error.URLError as exc:
         raise CookieSyncError(
             f'Could not reach Downtify at {url}: {exc.reason}'
