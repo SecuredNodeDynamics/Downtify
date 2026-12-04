@@ -36,10 +36,7 @@
             </intent-filter>
         </activity>
 
-        <receiver
-            android:name=".DowntifyAppWidget"
-            android:exported="true"
-            android:label="@string/widget_name">
+        <receiver android:name=".DowntifyAppWidget" android:exported="true" android:label="@string/widget_name">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.securednodedynamics.downtify.widget.REFRESH" />
@@ -48,9 +45,7 @@
                 <action android:name="com.securednodedynamics.downtify.widget.PREV" />
                 <action android:name="com.securednodedynamics.downtify.widget.OPEN" />
             </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/widget_downtify_info" />
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_downtify_info" />
         </receiver>
 
         <service
