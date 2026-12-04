@@ -53,7 +53,35 @@ def test_list_library_files_falls_back_to_filename(monkeypatch, tmp_path):
     ]
 
 
-def test_list_library_files_fast_reads_genre_from_tags(tmp_path):
+def test_list_library_files_fast_uses_path_metadata_without_tag_io(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv('DOWNTIFY_LIBRARY_TAG_SAMPLES', raising=False)
+    artist_dir = tmp_path / 'Artist One' / 'Album A'
+    artist_dir.mkdir(parents=True)
+    path = artist_dir / '01 - Song Title.mp3'
+    path.write_bytes(b'audio')
+    tags = ID3()
+    tags.add(TIT2(encoding=3, text='Tagged Title'))
+    tags.add(TPE1(encoding=3, text='Tagged Artist'))
+    tags.add(TALB(encoding=3, text='Tagged Album'))
+    tags.add(TCON(encoding=3, text='Jazz'))
+    tags.save(path)
+
+    items = library_index.list_library_files_fast(tmp_path)
+
+    assert len(items) == 1
+    assert items[0]['file'] == 'Artist One/Album A/01 - Song Title.mp3'
+    assert items[0]['title'] == 'Song Title'
+    assert items[0]['artist'] == 'Artist One'
+    assert items[0]['album'] == 'Album A'
+    # Organized trees skip per-file mutagen reads on the hot path.
+    assert items[0]['genre'] == ''
+    assert items[0]['browse_genre'] == ''
+
+
+def test_list_library_files_fast_reads_genre_from_tags(tmp_path, monkeypatch):
+    monkeypatch.setenv('DOWNTIFY_LIBRARY_TAG_SAMPLES', '1')
     artist_dir = tmp_path / 'Artist One' / 'Album A'
     artist_dir.mkdir(parents=True)
     path = artist_dir / '01 - Song Title.mp3'
@@ -95,7 +123,8 @@ def test_list_library_files_fast_reads_genre_from_tags_for_album_paths(tmp_path)
     assert items[0]['title'] == 'Main Title'
 
 
-def test_list_library_files_fast_reads_multi_artist_tags(tmp_path):
+def test_list_library_files_fast_reads_multi_artist_tags(tmp_path, monkeypatch):
+    monkeypatch.setenv('DOWNTIFY_LIBRARY_TAG_SAMPLES', '1')
     artist_dir = tmp_path / 'Connor Price' / 'Swing'
     artist_dir.mkdir(parents=True)
     path = artist_dir / '01 - Swing.mp3'
@@ -191,7 +220,8 @@ def test_list_library_files_fast_reuses_unchanged_file_entries(
     assert calls['n'] == 2
 
 
-def test_apply_genre_tag_writes_missing_id3_genre(tmp_path):
+def test_apply_genre_tag_writes_missing_id3_genre(tmp_path, monkeypatch):
+    monkeypatch.delenv('DOWNTIFY_LIBRARY_TAG_SAMPLES', raising=False)
     artist_dir = tmp_path / 'Artist' / 'Album'
     artist_dir.mkdir(parents=True)
     path = artist_dir / '01 - Song.mp3'
@@ -207,7 +237,8 @@ def test_apply_genre_tag_writes_missing_id3_genre(tmp_path):
     assert library_index.apply_genre_tag(path, 'Rock') is False
 
 
-def test_list_library_files_fast_keeps_unmapped_id3_genre(tmp_path):
+def test_list_library_files_fast_keeps_unmapped_id3_genre(tmp_path, monkeypatch):
+    monkeypatch.setenv('DOWNTIFY_LIBRARY_TAG_SAMPLES', '1')
     artist_dir = tmp_path / 'Artist' / 'Album'
     artist_dir.mkdir(parents=True)
     path = artist_dir / '01 - Song.mp3'

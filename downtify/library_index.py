@@ -356,28 +356,58 @@ def _artists_from_path_tags(path: Path) -> list[str]:
         return []
 
 
+def _title_from_stem(stem: str) -> str:
+    text = str(stem or '').strip()
+    if not text:
+        return ''
+    # Common download names: "01 - Title" / "Artist - Title"
+    stripped = re.sub(r'^\d+\s*-\s*', '', text).strip()
+    if stripped:
+        text = stripped
+    if ' - ' in text:
+        text = text.split(' - ', 1)[-1].strip() or text
+    return text
+
+
 def read_library_entry_fast(
     root: Path,
     relative: str,
 ) -> dict[str, str]:
-    """Build a browse entry from paths, reading tags only when needed."""
+    """Build a browse entry without per-file tag I/O when the tree is organized.
+
+    Artist/Album/track layouts are derived from the path only. Shallow layouts
+    (Artist/track or a flat file) still read tags because album/title often
+    live only in the file. Album-level tag sampling for genres and featured
+    artists happens once per folder in :func:`list_library_files_fast`.
+    """
 
     path = safe_library_path(root, relative)
     parts = _path_parts(relative)
-    song: dict[str, Any] = {}
-    if len(parts) <= 2:
-        song = _song_from_file_safe(path)
-    else:
-        song = {'artists': _artists_from_path_tags(path)}
+    stem = path.stem
+
+    # Artist / Album / track.ext — never touch the file on the hot path.
+    # A full mutagen pass over a large NFS library freezes the UI for minutes.
+    if len(parts) > 2:
+        artist = parts[0] or 'Unknown Artist'
+        album = parts[1]
+        title = _title_from_stem(stem) or stem
+        return {
+            'file': relative,
+            'title': title,
+            'artist': artist,
+            'artists': [artist] if artist else [],
+            'album': album,
+            'genre': '',
+            'browse_genre': '',
+        }
+
+    song = _song_from_file_safe(path)
     artist = _artist_name(relative, song) or 'Unknown Artist'
     album = _album_name(relative, song)
     if not album:
         album = _album_name_from_tags(path)
-    stem = path.stem
     tagged_title = str(song.get('name') or '').strip()
-    title = tagged_title or (
-        stem.split(' - ', 1)[-1].strip() if ' - ' in stem else stem
-    )
+    title = tagged_title or _title_from_stem(stem) or stem
     genre = canonical_genre(
         str(song.get('genre') or '').strip() or _genre_from_path(path)
     )
@@ -398,6 +428,108 @@ def read_library_entry_fast(
         'album': album,
         **genre_fields,
     }
+
+
+def _read_album_tag_sample(path: Path) -> dict[str, Any]:
+    """Read only the fields we need for one album sample file."""
+
+    artists: list[str] = []
+    genre = ''
+    album = ''
+    try:
+        from mutagen.id3 import ID3
+
+        tags = ID3(str(path))
+        frame = tags.get('TPE1')
+        if frame is not None:
+            text = getattr(frame, 'text', None)
+            value = (
+                ', '.join(str(item) for item in text) if text else str(frame)
+            )
+            artists = _unique_artist_names(value)
+        frame = tags.get('TCON')
+        if frame is not None:
+            text = getattr(frame, 'text', None)
+            genre = str(text[0] if text else frame).strip()
+        frame = tags.get('TALB')
+        if frame is not None:
+            text = getattr(frame, 'text', None)
+            album = str(text[0] if text else frame).strip()
+        return {
+            'artists': artists,
+            'genre': canonical_genre(genre),
+            'album': album,
+        }
+    except Exception:
+        pass
+    try:
+        song = _song_from_file_safe(path)
+        return {
+            'artists': _unique_artist_names(song.get('artists')),
+            'genre': canonical_genre(str(song.get('genre') or '')),
+            'album': str(song.get('album_name') or '').strip(),
+        }
+    except Exception:
+        return {'artists': [], 'genre': '', 'album': ''}
+
+
+def _enrich_album_samples(
+    root: Path,
+    items: list[dict[str, str]],
+) -> list[dict[str, str]]:
+    """Fill genre / featured artists with at most one tag read per album.
+
+    Albums already present in the genre cache skip file I/O entirely so a
+    warm household library on NFS stays responsive.
+    """
+
+    if not items:
+        return items
+
+    samples: dict[str, dict[str, Any]] = {}
+    learned_genres = 0
+    for item in items:
+        relative = str(item.get('file') or '')
+        album_key = _album_folder_key(relative)
+        if not album_key or album_key in samples:
+            continue
+        try:
+            path = safe_library_path(root, relative)
+        except ValueError:
+            samples[album_key] = {
+                'artists': [],
+                'genre': _album_genre_from_cache(album_key),
+                'album': '',
+            }
+            continue
+        sample = _read_album_tag_sample(path)
+        if not sample.get('genre'):
+            sample['genre'] = _album_genre_from_cache(album_key)
+        samples[album_key] = sample
+        if sample.get('genre'):
+            key = str(album_key or '').strip()
+            if key:
+                _load_album_genre_cache()
+                if _ALBUM_GENRE_CACHE.get(key) != str(sample['genre']):
+                    _ALBUM_GENRE_CACHE[key] = str(sample['genre'])
+                    learned_genres += 1
+
+    if learned_genres:
+        _save_album_genre_cache()
+
+    for item in items:
+        album_key = _album_folder_key(str(item.get('file') or ''))
+        if not album_key:
+            continue
+        sample = samples.get(album_key) or {}
+        if not canonical_genre(item.get('genre') or '') and sample.get('genre'):
+            item.update(_library_genre_fields(str(sample['genre'])))
+        sample_artists = list(sample.get('artists') or [])
+        if len(sample_artists) > 1:
+            primary = str(item.get('artist') or '').strip()
+            item['artists'] = _unique_artist_names(sample_artists, primary)
+
+    return items
 
 
 def list_library_files_fast(root: Path) -> list[dict[str, str]]:
@@ -430,6 +562,16 @@ def list_library_files_fast(root: Path) -> list[dict[str, str]]:
         items.append(dict(entry))
     _FAST_ENTRY_CACHE.clear()
     _FAST_ENTRY_CACHE.update(next_cache)
+    # Optional album tag sampling (one file per album) for genre / featured
+    # artists. Disabled by default — a large NFS library cannot afford even
+    # O(albums) mutagen reads on the browse path. Enable with
+    # DOWNTIFY_LIBRARY_TAG_SAMPLES=1 when you want richer first-pass metadata.
+    if os.getenv('DOWNTIFY_LIBRARY_TAG_SAMPLES', '').strip().lower() in {
+        '1',
+        'true',
+        'yes',
+    }:
+        items = _enrich_album_samples(base, items)
     return enrich_library_genres(items)
 
 
@@ -493,6 +635,17 @@ def _raise_if_genre_warmup_cancelled(cancel_event: Any) -> None:
         raise GenreWarmupCancelled()
 
 
+def _remember_genre_for_path(path: Path, genre: str) -> None:
+    label = canonical_genre(genre)
+    if not label:
+        return
+    parent = path.parent
+    grand = parent.parent
+    if grand == parent or not parent.name or not grand.name:
+        return
+    _remember_album_genre(f'{grand.name}\0{parent.name}', label)
+
+
 def apply_genre_tag(path: Path, genre: str) -> bool:
     """Write *genre* onto *path* when the file does not already have one."""
 
@@ -502,6 +655,7 @@ def apply_genre_tag(path: Path, genre: str) -> bool:
     label = canonical_genre(genre)
     if not label:
         return False
+    wrote = False
     try:
         audio = MutagenFile(str(path), easy=True)
         if audio is not None:
@@ -517,26 +671,30 @@ def apply_genre_tag(path: Path, genre: str) -> bool:
                 return False
             audio['genre'] = label
             audio.save()
-            return True
+            wrote = True
     except Exception:
         pass
-    try:
+    if not wrote:
         try:
-            tags = ID3(str(path))
-        except ID3NoHeaderError:
-            tags = ID3()
-        frame = tags.get('TCON')
-        existing = ''
-        if frame is not None:
-            text = getattr(frame, 'text', None)
-            existing = str(text[0] if text else frame)
-        if canonical_genre(existing):
+            try:
+                tags = ID3(str(path))
+            except ID3NoHeaderError:
+                tags = ID3()
+            frame = tags.get('TCON')
+            existing = ''
+            if frame is not None:
+                text = getattr(frame, 'text', None)
+                existing = str(text[0] if text else frame)
+            if canonical_genre(existing):
+                return False
+            tags.add(TCON(encoding=3, text=label))
+            tags.save(path)
+            wrote = True
+        except Exception:
             return False
-        tags.add(TCON(encoding=3, text=label))
-        tags.save(path)
-        return True
-    except Exception:
-        return False
+    if wrote:
+        _remember_genre_for_path(path, label)
+    return wrote
 
 
 def _write_filled_genres(

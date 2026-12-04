@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -197,6 +198,26 @@ def _yt_player_clients() -> list[str]:
     return clients or list(_DEFAULT_YT_PLAYER_CLIENTS)
 
 
+def _yt_js_runtimes() -> dict[str, dict[str, Any]]:
+    """Prefer Node (bundled in the image); fall back to Deno when present."""
+
+    raw = os.getenv('DOWNTIFY_YT_JS_RUNTIMES', '').strip()
+    if raw:
+        runtimes: dict[str, dict[str, Any]] = {}
+        for part in raw.split(','):
+            name = part.strip()
+            if name:
+                runtimes[name] = {}
+        if runtimes:
+            return runtimes
+    runtimes = {}
+    if shutil.which('node'):
+        runtimes['node'] = {}
+    if shutil.which('deno'):
+        runtimes['deno'] = {}
+    return runtimes or {'node': {}}
+
+
 def _base_ytdlp_opts() -> dict[str, Any]:
     ydl_opts: dict[str, Any] = {
         'format': 'bestaudio/best',
@@ -213,6 +234,7 @@ def _base_ytdlp_opts() -> dict[str, Any]:
             'youtube': {'player_client': _yt_player_clients()}
         },
         'sleep_interval_requests': 1,
+        'js_runtimes': _yt_js_runtimes(),
     }
 
     if os.getenv('DOWNTIFY_FORCE_IPV4', '').strip() in {

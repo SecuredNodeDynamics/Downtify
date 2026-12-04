@@ -7,6 +7,7 @@ from downtify.api import get_library_files, get_library_stats, get_summary
 
 
 def test_get_library_files_returns_artists_list(tmp_path, monkeypatch):
+    monkeypatch.setenv('DOWNTIFY_LIBRARY_TAG_SAMPLES', '1')
     download_dir = tmp_path / 'downloads'
     album_dir = download_dir / 'Connor Price' / 'Swing'
     album_dir.mkdir(parents=True)
@@ -129,7 +130,7 @@ def test_library_stats_and_summary_are_lightweight(tmp_path):
 
     assert stats == {
         'tracks': 1,
-        'artists': 2,
+        'artists': 1,
         'albums': 1,
         'genres': 0,
     }

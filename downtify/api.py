@@ -78,7 +78,6 @@ from .history import DownloadHistoryDB
 from .image_proxy import fetch_remote_image, is_allowed_image_url
 from .library_index import (
     clear_fast_library_entry_cache,
-    list_library_files,
     list_library_files_fast,
     media_in_library,
     media_item_key,
@@ -1233,19 +1232,18 @@ def _library_stats(download_dir: Path) -> dict[str, Any]:
     files_cache = state.library_files_cache
     if files_cache.get('root') == root_key and files_cache.get('items'):
         stats = _library_stats_for_items(list(files_cache['items']))
+    # Do not make navigation or the dashboard wait for a mounted library
+    # to be enumerated. The background cache builder will populate these
+    # counts and notify connected clients when it has finished.
+    elif state.loop is not None:
+        schedule_library_files_cache_refresh(force=True)
+        stats = _library_stats_for_items([])
     else:
-        # Do not make navigation or the dashboard wait for a mounted library
-        # to be enumerated. The background cache builder will populate these
-        # counts and notify connected clients when it has finished.
-        if state.loop is not None:
-            schedule_library_files_cache_refresh(force=True)
-            stats = _library_stats_for_items([])
-        else:
-            # Keep direct calls (including command-line/test use) useful when
-            # the application's event loop has not started yet.
-            stats = _library_stats_for_items(
-                list_library_files_fast(download_dir)
-            )
+        # Keep direct calls (including command-line/test use) useful when
+        # the application's event loop has not started yet.
+        stats = _library_stats_for_items(
+            list_library_files_fast(download_dir)
+        )
 
     state.library_stats_cache = {
         'root': root_key,
@@ -2793,6 +2791,57 @@ def check_library_owned(payload: dict[str, Any]) -> dict[str, Any]:
     return {'owned': owned}
 
 
+def _library_files_index_path() -> Path:
+    data_dir = (
+        state.settings_path.parent
+        if state.settings_path is not None
+        else Path(os.getenv('DOWNTIFY_DATA_DIR', os.getenv('DATABASE_DIR', '/data')))
+    )
+    return data_dir / 'library_files_index.json'
+
+
+def _load_persisted_library_files_index(
+    root_key: str,
+) -> Optional[list[dict[str, Any]]]:
+    path = _library_files_index_path()
+    if not path.is_file():
+        return None
+    try:
+        payload = json.loads(path.read_text(encoding='utf-8'))
+    except Exception:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    if str(payload.get('root') or '') != root_key:
+        return None
+    items = payload.get('items')
+    if not isinstance(items, list):
+        return None
+    return [item for item in items if isinstance(item, dict)]
+
+
+def _persist_library_files_index(
+    root_key: str,
+    items: list[dict[str, Any]],
+) -> None:
+    path = _library_files_index_path()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix('.tmp')
+        tmp.write_text(
+            json.dumps(
+                {'root': root_key, 'items': items, 'version': 1},
+                separators=(',', ':'),
+            ),
+            encoding='utf-8',
+        )
+        tmp.replace(path)
+    except Exception:
+        logger.opt(exception=True).debug(
+            'Could not persist library files index'
+        )
+
+
 def invalidate_library_files_cache() -> None:
     clear_fast_library_entry_cache()
     state.library_files_cache = {
@@ -2853,6 +2902,8 @@ async def _refresh_library_files_cache() -> None:
         **state.library_files_cache,
         'building': True,
     }
+    started = time.monotonic()
+    logger.info('Library files cache refresh started for {}', root_key)
     try:
         # Prefer the fast path for the browsable library cache. A full
         # mutagen pass over a large NFS music tree saturates IO and makes the
@@ -2869,6 +2920,14 @@ async def _refresh_library_files_cache() -> None:
             'stats': _library_stats_for_items(items),
             'built_at': time.monotonic(),
         }
+        await asyncio.to_thread(
+            _persist_library_files_index, root_key, items
+        )
+        logger.info(
+            'Library files cache ready: {} tracks in {:.1f}s',
+            len(items),
+            time.monotonic() - started,
+        )
         try:
             await state.connections.broadcast({'event': 'library_files_ready'})
         except Exception:
@@ -2899,6 +2958,31 @@ async def warm_library_files_cache() -> None:
         'root'
     ) == root_key and state.library_files_cache.get('items'):
         return
+    # Serve the last persisted index immediately so the UI is usable while the
+    # NFS walk refreshes in the background.
+    persisted = await asyncio.to_thread(
+        _load_persisted_library_files_index, root_key
+    )
+    if persisted:
+        state.library_files_cache = {
+            'root': root_key,
+            'items': persisted,
+            'built_at': time.monotonic(),
+            'building': True,
+        }
+        state.library_stats_cache = {
+            'root': root_key,
+            'stats': _library_stats_for_items(persisted),
+            'built_at': time.monotonic(),
+        }
+        logger.info(
+            'Loaded persisted library index ({} tracks); refreshing',
+            len(persisted),
+        )
+        try:
+            await state.connections.broadcast({'event': 'library_files_ready'})
+        except Exception:
+            pass
     await _refresh_library_files_cache()
 
 
