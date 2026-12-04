@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
+from downtify import api
 from downtify.duplicate_scan import delete_library_files, find_duplicate_groups
 from downtify.library_identity import LibraryIdentityDB
 
@@ -97,6 +99,136 @@ def test_find_duplicate_groups_recording_mode_groups_across_albums(
     assert len(result['groups']) == 1
     keepers = [item for item in result['groups'][0]['copies'] if item['keep']]
     assert keepers[0]['format'] == 'flac'
+
+
+def test_find_duplicate_groups_reports_provisional_progress(
+    tmp_path: Path,
+) -> None:
+    first = tmp_path / 'Artist' / 'Album One'
+    second = tmp_path / 'Artist' / 'Album Two'
+    third = tmp_path / 'Other' / 'Album'
+    first.mkdir(parents=True)
+    second.mkdir(parents=True)
+    third.mkdir(parents=True)
+    (first / 'Song.mp3').write_bytes(b'1234')
+    (second / 'Song.flac').write_bytes(b'1234567890')
+    (third / 'Unique.mp3').write_bytes(b'zzzz')
+
+    snapshots: list[dict] = []
+
+    result = find_duplicate_groups(
+        tmp_path,
+        match_mode='recording',
+        on_progress=snapshots.append,
+        progress_interval_s=0.0,
+    )
+
+    assert snapshots
+    assert snapshots[0]['phase'] == 'indexing'
+    assert snapshots[0]['status'] == 'scanning'
+    provisional = [
+        snap
+        for snap in snapshots
+        if snap['status'] == 'scanning' and snap['groups']
+    ]
+    assert provisional, 'expected live groups before completion'
+    assert any(
+        snap['status'] == 'scanning' and snap['phase'] == 'scanning'
+        for snap in snapshots
+    )
+    assert result['status'] == 'done'
+    assert result['phase'] == 'done'
+    assert len(result['groups']) == 1
+    assert snapshots[-1]['status'] == 'done'
+
+
+def test_duplicate_scan_api_streams_progress(tmp_path: Path, monkeypatch) -> None:
+    old_scan = dict(api.state.duplicate_scan)
+    old_task = api.state.duplicate_scan_task
+    old_downloader = api.state.downloader
+    old_default = api.state.default_download_dir
+    api.state.downloader = type(
+        'FakeDownloader', (), {'download_dir': tmp_path}
+    )()
+    api.state.default_download_dir = tmp_path
+    api.state.duplicate_scan_task = None
+
+    def fake_find(
+        root,
+        *,
+        match_mode='album',
+        identity_db=None,
+        rebuild_identity=True,
+        on_progress=None,
+        progress_interval_s=0.25,
+    ):
+        assert root == tmp_path
+        if on_progress:
+            on_progress(
+                {
+                    'status': 'scanning',
+                    'phase': 'scanning',
+                    'scanned': 1,
+                    'total': 2,
+                    'groups': [
+                        {
+                            'id': 'a::t::meta',
+                            'artist': 'A',
+                            'title': 'T',
+                            'match_mode': match_mode,
+                            'copies': [
+                                {'file': 'a.mp3', 'keep': True},
+                                {'file': 'b.mp3', 'keep': False},
+                            ],
+                        }
+                    ],
+                    'duplicate_tracks': 1,
+                    'match_mode': match_mode,
+                    'error': '',
+                }
+            )
+        return {
+            'status': 'done',
+            'phase': 'done',
+            'scanned': 2,
+            'total': 2,
+            'groups': [
+                {
+                    'id': 'a::t::meta',
+                    'artist': 'A',
+                    'title': 'T',
+                    'match_mode': match_mode,
+                    'copies': [
+                        {'file': 'a.mp3', 'keep': True},
+                        {'file': 'b.mp3', 'keep': False},
+                    ],
+                }
+            ],
+            'duplicate_tracks': 1,
+            'match_mode': match_mode,
+            'error': '',
+        }
+
+    monkeypatch.setattr(api, 'find_duplicate_groups', fake_find)
+
+    async def _run():
+        status = await api.start_duplicate_scan()
+        assert status['status'] == 'scanning'
+        task = api.state.duplicate_scan_task
+        assert task is not None
+        await task
+        done = api.duplicate_scan_status()
+        assert done['status'] == 'done'
+        assert done['scanned'] == 2
+        assert len(done['groups']) == 1
+
+    try:
+        asyncio.run(_run())
+    finally:
+        api.state.duplicate_scan = old_scan
+        api.state.duplicate_scan_task = old_task
+        api.state.downloader = old_downloader
+        api.state.default_download_dir = old_default
 
 
 def test_delete_library_files_removes_audio_and_lyrics(tmp_path: Path) -> None:

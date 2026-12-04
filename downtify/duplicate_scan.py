@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import time
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from .downloader import (
     DUPLICATE_MATCH_ALBUM,
@@ -35,6 +36,8 @@ _FORMAT_SCORE = {
     '.opus': 24,
     '.mp3': 20,
 }
+
+ProgressCallback = Callable[[dict[str, Any]], None]
 
 
 def _safe_audio_path(root: Path, relative_file: str) -> Path:
@@ -126,22 +129,132 @@ def _group_key_for_copy(
     return ('meta', artist, title)
 
 
+def _build_group(
+    key: tuple[str, ...],
+    copies: list[dict[str, Any]],
+    *,
+    mode: str,
+) -> dict[str, Any]:
+    # Fresh keep flags for this snapshot so progressive UI stays accurate.
+    ranked = list(copies)
+    keep_index = max(range(len(ranked)), key=lambda index: _keep_score(ranked[index]))
+    snapshot_copies: list[dict[str, Any]] = []
+    for index, copy in enumerate(ranked):
+        snapshot_copies.append({**copy, 'keep': index == keep_index})
+    keeper = snapshot_copies[keep_index]
+    return {
+        'id': f'{keeper["artist"]}::{keeper["title"]}::{key[0]}',
+        'artist': keeper['artist'],
+        'title': keeper['title'],
+        'match_mode': mode,
+        'copies': snapshot_copies,
+    }
+
+
+def _groups_from_buckets(
+    grouped: dict[tuple[str, ...], list[dict[str, Any]]],
+    *,
+    mode: str,
+    sort: bool,
+) -> tuple[list[dict[str, Any]], int]:
+    groups: list[dict[str, Any]] = []
+    extra_files = 0
+    for key, copies in grouped.items():
+        if len(copies) < 2:
+            continue
+        group = _build_group(key, copies, mode=mode)
+        groups.append(group)
+        extra_files += len(group['copies']) - 1
+    if sort:
+        groups.sort(
+            key=lambda group: (
+                group['artist'].casefold(),
+                group['title'].casefold(),
+            )
+        )
+    return groups, extra_files
+
+
 def find_duplicate_groups(
     root: Path,
     *,
     match_mode: str = DUPLICATE_MATCH_ALBUM,
     identity_db: Optional[LibraryIdentityDB] = None,
     rebuild_identity: bool = True,
+    on_progress: Optional[ProgressCallback] = None,
+    progress_interval_s: float = 0.25,
 ) -> dict[str, Any]:
     base = root.resolve()
     mode = normalize_duplicate_match_mode(match_mode)
+    last_publish = 0.0
+    published_group_count = 0
+
+    def publish(
+        *,
+        phase: str,
+        status: str,
+        scanned: int,
+        total: int,
+        groups: list[dict[str, Any]],
+        duplicate_tracks: int,
+        force: bool = False,
+    ) -> None:
+        nonlocal last_publish, published_group_count
+        if on_progress is None:
+            return
+        now = time.monotonic()
+        group_grew = len(groups) > published_group_count
+        if (
+            not force
+            and not group_grew
+            and (now - last_publish) < progress_interval_s
+        ):
+            return
+        last_publish = now
+        published_group_count = len(groups)
+        on_progress(
+            {
+                'status': status,
+                'phase': phase,
+                'scanned': scanned,
+                'total': total,
+                'groups': groups,
+                'duplicate_tracks': duplicate_tracks,
+                'match_mode': mode,
+                'error': '',
+            }
+        )
+
+    publish(
+        phase='indexing',
+        status='scanning',
+        scanned=0,
+        total=0,
+        groups=[],
+        duplicate_tracks=0,
+        force=True,
+    )
+
     if identity_db is not None and rebuild_identity:
         identity_db.rebuild_from_library(base)
 
     identity_by_path = _identity_lookup(identity_db)
     items = list_library_files_fast(base)
+    total = len(items)
+    publish(
+        phase='scanning',
+        status='scanning',
+        scanned=0,
+        total=total,
+        groups=[],
+        duplicate_tracks=0,
+        force=True,
+    )
+
     grouped: dict[tuple[str, ...], list[dict[str, Any]]] = defaultdict(list)
-    for item in items:
+    live_groups: list[dict[str, Any]] = []
+    live_extra = 0
+    for index, item in enumerate(items, start=1):
         relative = str(item.get('file') or '').strip()
         identity = identity_by_path.get(relative) or {}
         enriched = {
@@ -153,44 +266,48 @@ def find_duplicate_groups(
         if identity.get('artist_key') and not enriched.get('artist'):
             enriched['artist'] = str(item.get('artist') or '')
         copy = _copy_payload(base, enriched)
-        if copy is None:
-            continue
-        key = _group_key_for_copy(copy, mode=mode)
-        if key is None:
-            continue
-        grouped[key].append(copy)
+        groups_changed = False
+        if copy is not None:
+            key = _group_key_for_copy(copy, mode=mode)
+            if key is not None:
+                bucket = grouped[key]
+                bucket.append(copy)
+                if len(bucket) >= 2:
+                    live_groups, live_extra = _groups_from_buckets(
+                        grouped, mode=mode, sort=False
+                    )
+                    groups_changed = True
+        publish(
+            phase='scanning',
+            status='scanning',
+            scanned=index,
+            total=total,
+            groups=live_groups,
+            duplicate_tracks=live_extra,
+            force=groups_changed,
+        )
 
-    groups: list[dict[str, Any]] = []
-    extra_files = 0
-    for key, copies in grouped.items():
-        if len(copies) < 2:
-            continue
-        keep_index = max(
-            range(len(copies)),
-            key=lambda index: _keep_score(copies[index]),
-        )
-        for index, copy in enumerate(copies):
-            copy['keep'] = index == keep_index
-        extra_files += len(copies) - 1
-        keeper = copies[keep_index]
-        groups.append(
-            {
-                'id': f'{keeper["artist"]}::{keeper["title"]}::{key[0]}',
-                'artist': keeper['artist'],
-                'title': keeper['title'],
-                'match_mode': mode,
-                'copies': copies,
-            }
-        )
-    groups.sort(
-        key=lambda group: (group['artist'].casefold(), group['title'].casefold())
-    )
-    return {
-        'scanned': len(items),
+    groups, extra_files = _groups_from_buckets(grouped, mode=mode, sort=True)
+    result = {
+        'status': 'done',
+        'phase': 'done',
+        'scanned': total,
+        'total': total,
         'groups': groups,
         'duplicate_tracks': extra_files,
         'match_mode': mode,
+        'error': '',
     }
+    publish(
+        phase='done',
+        status='done',
+        scanned=total,
+        total=total,
+        groups=groups,
+        duplicate_tracks=extra_files,
+        force=True,
+    )
+    return result
 
 
 def _remove_empty_parents(root: Path, start: Path) -> None:

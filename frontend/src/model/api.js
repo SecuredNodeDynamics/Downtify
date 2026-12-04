@@ -305,7 +305,16 @@ function getSummary() {
   return API.get('/api/summary')
 }
 
-function scanLibraryDuplicates() {
+function startDuplicateScan() {
+  return API.post('/api/metadata/duplicates/scan', {})
+}
+
+function getDuplicateScanStatus() {
+  return API.get('/api/metadata/duplicates/status')
+}
+
+function scanLibraryDuplicatesSync() {
+  // Compatibility path for older servers without /scan + /status.
   return API.get('/api/metadata/duplicates', { timeout: 120000 })
 }
 
@@ -1360,7 +1369,9 @@ export default {
   getAppVersion,
   getHealth,
   getSummary,
-  scanLibraryDuplicates,
+  startDuplicateScan,
+  getDuplicateScanStatus,
+  scanLibraryDuplicatesSync,
   deleteLibraryDuplicates,
   startMetadataScan,
   getMetadataScanStatus,

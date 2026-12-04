@@ -356,6 +356,9 @@ export default {
     dupeModeSettingsHint: 'Change this in Settings → Duplicate matching.',
     scanDuplicates: 'Scan duplicates',
     scanningDuplicates: 'Scanning duplicates...',
+    dupeIndexing: 'Indexing library identities…',
+    dupeScanningProgress:
+      'Scanned {scanned} of {total} · {groups} duplicate group(s) so far',
     dupeEmpty: 'No duplicate tracks found.',
     dupeGroups: 'Duplicate groups',
     dupeExtra: 'Extra copies',

@@ -365,6 +365,9 @@ export default {
       'Cambialo en Ajustes → Coincidencia de duplicados.',
     scanDuplicates: 'Buscar duplicados',
     scanningDuplicates: 'Buscando duplicados...',
+    dupeIndexing: 'Indexando identidades de la biblioteca…',
+    dupeScanningProgress:
+      'Revisados {scanned} de {total} · {groups} grupo(s) duplicado(s) por ahora',
     dupeEmpty: 'No se encontraron canciones duplicadas.',
     dupeGroups: 'Grupos duplicados',
     dupeExtra: 'Copias extra',

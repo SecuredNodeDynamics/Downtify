@@ -546,6 +546,19 @@ class AppState:
         'complete': False,
     }
     artist_tag_scan_task: Optional[asyncio.Task] = None
+    duplicate_scan: dict[str, Any] = {
+        'status': 'idle',
+        'phase': '',
+        'scanned': 0,
+        'total': 0,
+        'groups': [],
+        'duplicate_tracks': 0,
+        'match_mode': 'album',
+        'error': '',
+    }
+    duplicate_scan_task: Optional[asyncio.Task] = None
+    duplicate_scan_lock: threading.Lock = threading.Lock()
+    duplicate_scan_deleted: set[str] = set()
     genre_warmup: dict[str, Any] = {
         'status': 'idle',
         'phase': '',
@@ -3745,8 +3758,140 @@ async def _run_metadata_scan(
         }
 
 
+def _duplicate_scan_status() -> dict[str, Any]:
+    with state.duplicate_scan_lock:
+        snapshot = dict(state.duplicate_scan)
+        snapshot['groups'] = list(snapshot.get('groups') or [])
+    return snapshot
+
+
+def _set_duplicate_scan(**updates: Any) -> None:
+    with state.duplicate_scan_lock:
+        next_state = {**state.duplicate_scan, **updates}
+        if 'groups' in updates:
+            next_state['groups'] = list(updates['groups'] or [])
+        state.duplicate_scan = next_state
+
+
+def _prune_duplicate_groups(
+    groups: list[dict[str, Any]],
+    deleted: set[str],
+) -> tuple[list[dict[str, Any]], int]:
+    if not deleted:
+        return list(groups), sum(
+            max(0, len(group.get('copies') or []) - 1) for group in groups
+        )
+    next_groups: list[dict[str, Any]] = []
+    extra = 0
+    for group in groups:
+        copies = [
+            copy
+            for copy in list(group.get('copies') or [])
+            if str(copy.get('file') or '') not in deleted
+        ]
+        if len(copies) < 2:
+            continue
+        next_groups.append({**group, 'copies': copies})
+        extra += len(copies) - 1
+    return next_groups, extra
+
+
+def _on_duplicate_scan_progress(snapshot: dict[str, Any]) -> None:
+    with state.duplicate_scan_lock:
+        deleted = set(state.duplicate_scan_deleted)
+    groups, extra = _prune_duplicate_groups(
+        list(snapshot.get('groups') or []), deleted
+    )
+    _set_duplicate_scan(
+        status=str(snapshot.get('status') or 'scanning'),
+        phase=str(snapshot.get('phase') or ''),
+        scanned=int(snapshot.get('scanned') or 0),
+        total=int(snapshot.get('total') or 0),
+        groups=groups,
+        duplicate_tracks=extra
+        if deleted
+        else int(snapshot.get('duplicate_tracks') or 0),
+        match_mode=str(snapshot.get('match_mode') or 'album'),
+        error=str(snapshot.get('error') or ''),
+    )
+
+
+async def _run_duplicate_scan(download_dir: Path, match_mode: str) -> None:
+    try:
+        result = await run_in_io(
+            find_duplicate_groups,
+            download_dir,
+            match_mode=match_mode,
+            identity_db=state.identity_db,
+            rebuild_identity=True,
+            on_progress=_on_duplicate_scan_progress,
+        )
+        with state.duplicate_scan_lock:
+            deleted = set(state.duplicate_scan_deleted)
+        groups, extra = _prune_duplicate_groups(
+            list(result.get('groups') or []), deleted
+        )
+        _set_duplicate_scan(
+            status='done',
+            phase='done',
+            scanned=int(result.get('scanned') or 0),
+            total=int(result.get('total') or result.get('scanned') or 0),
+            groups=groups,
+            duplicate_tracks=extra
+            if deleted
+            else int(result.get('duplicate_tracks') or 0),
+            match_mode=str(result.get('match_mode') or match_mode),
+            error='',
+            finished_at=datetime.now(timezone.utc).isoformat(),
+        )
+    except Exception as exc:
+        logger.exception('Duplicate scan failed')
+        _set_duplicate_scan(
+            status='error',
+            phase='error',
+            error=str(exc),
+            finished_at=datetime.now(timezone.utc).isoformat(),
+        )
+
+
+@router.post('/api/metadata/duplicates/scan')
+async def start_duplicate_scan() -> dict[str, Any]:
+    download_dir = _active_download_dir_or_default()
+    mode = normalize_duplicate_match_mode(
+        state.settings.get('duplicate_match_mode')
+    )
+    task = state.duplicate_scan_task
+    if task is not None and not task.done():
+        return _duplicate_scan_status()
+
+    with state.duplicate_scan_lock:
+        state.duplicate_scan_deleted = set()
+    _set_duplicate_scan(
+        status='scanning',
+        phase='indexing',
+        scanned=0,
+        total=0,
+        groups=[],
+        duplicate_tracks=0,
+        match_mode=mode,
+        error='',
+        started_at=datetime.now(timezone.utc).isoformat(),
+        finished_at='',
+    )
+    state.duplicate_scan_task = asyncio.create_task(
+        _run_duplicate_scan(download_dir, mode)
+    )
+    return _duplicate_scan_status()
+
+
+@router.get('/api/metadata/duplicates/status')
+def duplicate_scan_status() -> dict[str, Any]:
+    return _duplicate_scan_status()
+
+
 @router.get('/api/metadata/duplicates')
 def scan_duplicate_tracks() -> dict[str, Any]:
+    """Compatibility sync scan (tests / older clients). Prefer /scan + /status."""
     download_dir = _active_download_dir_or_default()
     mode = normalize_duplicate_match_mode(
         state.settings.get('duplicate_match_mode')
@@ -3775,10 +3920,22 @@ async def delete_duplicate_tracks(request: Request) -> dict[str, Any]:
         identity_db=state.identity_db,
     )
     if result['deleted']:
+        deleted_set = {str(item) for item in result['deleted']}
+        with state.duplicate_scan_lock:
+            state.duplicate_scan_deleted.update(deleted_set)
+            groups, extra = _prune_duplicate_groups(
+                list(state.duplicate_scan.get('groups') or []),
+                state.duplicate_scan_deleted,
+            )
+            state.duplicate_scan = {
+                **state.duplicate_scan,
+                'groups': groups,
+                'duplicate_tracks': extra,
+            }
         invalidate_library_files_cache()
         notify_library_changed()
         schedule_library_files_cache_refresh(force=True)
-    return result
+    return {**result, **_duplicate_scan_status()}
 
 
 @router.post('/api/metadata/scan')

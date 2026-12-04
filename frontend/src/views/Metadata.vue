@@ -1157,7 +1157,7 @@
             </button>
             <button
               class="btn btn-sm metadata-btn border-white/10 bg-base-100/85 hover:bg-base-100"
-              :disabled="dupeLoading || dupeDeleting || selectedDupeCount === 0"
+              :disabled="dupeDeleting || selectedDupeCount === 0"
               @click="deleteSelectedDuplicates"
             >
               <span
@@ -1184,12 +1184,21 @@
           }}
           {{ t('metadata.dupeModeSettingsHint') }}
         </p>
-        <div v-if="dupeScanned" class="metadata-summary mb-4">
+        <div
+          v-if="dupeLoading || dupeScanned || dupeTotal"
+          class="metadata-summary mb-4"
+        >
           <div class="metadata-summary-item">
             <p class="text-base-content/40">
               {{ t('metadata.scannedTracks') }}
             </p>
-            <p class="font-semibold">{{ dupeScanned }}</p>
+            <p class="font-semibold">
+              {{
+                dupeTotal > 0
+                  ? `${dupeScanned} / ${dupeTotal}`
+                  : dupeScanned || (dupeLoading ? '…' : 0)
+              }}
+            </p>
           </div>
           <div class="metadata-summary-item">
             <p class="text-base-content/40">{{ t('metadata.dupeGroups') }}</p>
@@ -1201,14 +1210,20 @@
           </div>
         </div>
         <p
-          v-if="dupeMessage"
+          v-if="dupeLoading"
+          class="mb-4 text-sm text-base-content/55"
+        >
+          {{ dupeProgressLabel }}
+        </p>
+        <p
+          v-else-if="dupeMessage"
           class="mb-4 text-sm"
           :class="dupeError ? 'text-error' : 'text-primary'"
         >
           {{ dupeMessage }}
         </p>
         <p
-          v-else-if="dupeScanned && dupeGroups.length === 0"
+          v-else-if="!dupeLoading && dupeScanned && dupeGroups.length === 0"
           class="text-sm text-base-content/50"
         >
           {{ t('metadata.dupeEmpty') }}
@@ -2039,8 +2054,11 @@ const dupeDeleting = ref(false)
 const dupeError = ref(false)
 const dupeMessage = ref('')
 const dupeScanned = ref(0)
+const dupeTotal = ref(0)
+const dupePhase = ref('')
 const dupeGroups = ref([])
 const selectedDupeFiles = ref({})
+const deselectedDupeFiles = ref({})
 const artistReconciliation = ref(null)
 const activeReconciliationBucket = ref('missing_images')
 const reconcilingArtists = ref(false)
@@ -2054,6 +2072,7 @@ let pollTimer = null
 let artistImagePollTimer = null
 let albumImagePollTimer = null
 let artistTagPollTimer = null
+let dupePollTimer = null
 
 const visibleItems = computed(() =>
   activeTab.value === 'completed'
@@ -2106,6 +2125,20 @@ const useMobileToolMenu = computed(() => metadataToolTabs.value.length > 4)
 const selectedDupeCount = computed(
   () => Object.values(selectedDupeFiles.value).filter(Boolean).length
 )
+
+const dupeProgressLabel = computed(() => {
+  if (dupePhase.value === 'indexing') {
+    return t('metadata.dupeIndexing')
+  }
+  if (dupeTotal.value > 0) {
+    return t('metadata.dupeScanningProgress', {
+      scanned: dupeScanned.value,
+      total: dupeTotal.value,
+      groups: dupeGroups.value.length,
+    })
+  }
+  return t('metadata.scanningDuplicates')
+})
 
 const dupeExtraCount = computed(() =>
   dupeGroups.value.reduce(
@@ -3071,6 +3104,13 @@ function stopArtistTagPolling() {
   }
 }
 
+function stopDupePolling() {
+  if (dupePollTimer !== null) {
+    clearInterval(dupePollTimer)
+    dupePollTimer = null
+  }
+}
+
 function startPolling() {
   stopPolling()
   pollTimer = setInterval(refreshScanStatus, 2000)
@@ -3089,6 +3129,11 @@ function startAlbumImagePolling() {
 function startArtistTagPolling() {
   stopArtistTagPolling()
   artistTagPollTimer = setInterval(refreshArtistTagStatus, 1500)
+}
+
+function startDupePolling() {
+  stopDupePolling()
+  dupePollTimer = setInterval(refreshDupeScanStatus, 700)
 }
 
 async function refreshScanStatus() {
@@ -3237,39 +3282,113 @@ function applyDuplicateScan(data) {
     }),
   }))
   dupeScanned.value = Number(data?.scanned || 0)
-  const selected = {}
+  dupeTotal.value = Number(data?.total || 0)
+  dupePhase.value = String(data?.phase || '')
+  const deselected = deselectedDupeFiles.value
+  const nextSelected = {}
   for (const group of dupeGroups.value) {
     for (const copy of group.copies) {
-      if (!copy.keep) {
-        selected[copy.file] = true
-      }
+      if (!copy.file || copy.keep || deselected[copy.file]) continue
+      nextSelected[copy.file] = true
     }
   }
-  selectedDupeFiles.value = selected
+  selectedDupeFiles.value = nextSelected
 }
 
 function toggleDupeFile(file, checked) {
   const next = { ...selectedDupeFiles.value }
+  const deselected = { ...deselectedDupeFiles.value }
   if (checked) {
     next[file] = true
+    delete deselected[file]
   } else {
     delete next[file]
+    deselected[file] = true
   }
   selectedDupeFiles.value = next
+  deselectedDupeFiles.value = deselected
+}
+
+function dupeScanErrorMessage(err) {
+  const detail = err?.response?.data?.detail || err?.response?.data?.error
+  if (typeof detail === 'string' && detail.trim()) return detail
+  if (err?.message) return `${t('metadata.dupeScanFailed')} (${err.message})`
+  return t('metadata.dupeScanFailed')
+}
+
+async function refreshDupeScanStatus() {
+  try {
+    const res = await API.getDuplicateScanStatus()
+    applyDuplicateScan(res.data)
+    const status = String(res.data?.status || '')
+    if (status === 'scanning') {
+      dupeLoading.value = true
+      return
+    }
+    stopDupePolling()
+    dupeLoading.value = false
+    if (status === 'error') {
+      dupeError.value = true
+      dupeMessage.value =
+        res.data?.error || t('metadata.dupeScanFailed')
+    }
+  } catch (err) {
+    stopDupePolling()
+    dupeLoading.value = false
+    dupeError.value = true
+    dupeMessage.value = dupeScanErrorMessage(err)
+  }
+}
+
+async function scanDuplicatesSyncFallback() {
+  const res = await API.scanLibraryDuplicatesSync()
+  applyDuplicateScan({
+    ...res.data,
+    status: 'done',
+    phase: 'done',
+    total: Number(res.data?.scanned || 0),
+  })
+  dupeLoading.value = false
 }
 
 async function scanDuplicates() {
+  stopDupePolling()
   dupeLoading.value = true
   dupeError.value = false
   dupeMessage.value = ''
+  dupeGroups.value = []
+  dupeScanned.value = 0
+  dupeTotal.value = 0
+  dupePhase.value = 'indexing'
+  selectedDupeFiles.value = {}
+  deselectedDupeFiles.value = {}
   try {
-    const res = await API.scanLibraryDuplicates()
+    const res = await API.startDuplicateScan()
     applyDuplicateScan(res.data)
-  } catch {
-    dupeError.value = true
-    dupeMessage.value = t('metadata.dupeScanFailed')
-  } finally {
+    if (String(res.data?.status || '') === 'scanning') {
+      startDupePolling()
+      await refreshDupeScanStatus()
+      return
+    }
     dupeLoading.value = false
+  } catch (err) {
+    // Older backends only expose the blocking GET.
+    if (Number(err?.response?.status) === 404) {
+      try {
+        await scanDuplicatesSyncFallback()
+        return
+      } catch (fallbackErr) {
+        stopDupePolling()
+        dupeLoading.value = false
+        dupeError.value = true
+        dupeMessage.value = dupeScanErrorMessage(fallbackErr)
+        return
+      }
+    }
+    stopDupePolling()
+    dupeLoading.value = false
+    dupeError.value = true
+    dupeMessage.value = dupeScanErrorMessage(err)
   }
 }
 
@@ -3302,8 +3421,13 @@ async function deleteSelectedDuplicates() {
     } else {
       dupeMessage.value = t('metadata.dupeDeleteOk', { count: deleted })
     }
-    const scan = await API.scanLibraryDuplicates()
-    applyDuplicateScan(scan.data)
+    // Prefer pruned groups from the delete response; fall back to status.
+    if (Array.isArray(res.data?.groups)) {
+      applyDuplicateScan(res.data)
+    } else {
+      const status = await API.getDuplicateScanStatus()
+      applyDuplicateScan(status.data)
+    }
   } catch {
     dupeError.value = true
     dupeMessage.value = t('metadata.dupeDeleteFailed')
@@ -3400,6 +3524,7 @@ onBeforeUnmount(() => {
   stopArtistImagePolling()
   stopAlbumImagePolling()
   stopArtistTagPolling()
+  stopDupePolling()
 })
 
 async function apply(item) {

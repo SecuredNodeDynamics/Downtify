@@ -9,6 +9,7 @@ const LARGE_JSON_PATHS = [
   '/api/library/files',
   '/list',
   '/api/metadata/duplicates',
+  '/api/metadata/duplicates/status',
 ]
 
 export function requestPath(config) {

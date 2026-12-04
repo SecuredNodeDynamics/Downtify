@@ -365,6 +365,9 @@ export default {
       'Altere em Configuracoes → Correspondencia de duplicatas.',
     scanDuplicates: 'Buscar duplicados',
     scanningDuplicates: 'Buscando duplicados...',
+    dupeIndexing: 'Indexando identidades da biblioteca…',
+    dupeScanningProgress:
+      'Verificados {scanned} de {total} · {groups} grupo(s) duplicado(s) até agora',
     dupeEmpty: 'Nenhuma faixa duplicada encontrada.',
     dupeGroups: 'Grupos duplicados',
     dupeExtra: 'Copias extras',
