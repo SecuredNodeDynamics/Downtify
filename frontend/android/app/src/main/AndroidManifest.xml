@@ -28,7 +28,30 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="downtify" android:host="open" />
+            </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".DowntifyAppWidget"
+            android:exported="true"
+            android:label="@string/widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.securednodedynamics.downtify.widget.REFRESH" />
+                <action android:name="com.securednodedynamics.downtify.widget.TOGGLE" />
+                <action android:name="com.securednodedynamics.downtify.widget.NEXT" />
+                <action android:name="com.securednodedynamics.downtify.widget.PREV" />
+                <action android:name="com.securednodedynamics.downtify.widget.OPEN" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_downtify_info" />
+        </receiver>
 
         <service
             android:name=".DowntifyAutoService"

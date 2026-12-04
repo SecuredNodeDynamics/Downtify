@@ -219,10 +219,16 @@ onMounted(async () => {
   const capacitor = window.Capacitor
   if (!capacitor?.isNativePlatform?.()) return
   try {
-    const [{ App }, { resolveNativeInstalledVersion }] = await Promise.all([
+    const [
+      { App },
+      { resolveNativeInstalledVersion },
+      { startWidgetBridge },
+    ] = await Promise.all([
       import('@capacitor/app'),
       import('./model/appVersion'),
+      import('./model/widgetBridge'),
     ])
+    startWidgetBridge()
     await resolveNativeInstalledVersion()
     await App.addListener('backButton', () => {
       for (const id of ['mobile-more-sheet', 'mobile-search-sheet']) {
