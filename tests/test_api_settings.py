@@ -21,6 +21,7 @@ from downtify.api import (
     _effective_download_dir,
     _effective_lyrics_providers,
     _is_newer_version,
+    _jellyfin_auth_headers,
     _load_settings,
     _normalized_jellyfin_library_name,
     _settings_for_request,
@@ -866,10 +867,11 @@ def test_jellyfin_libraries_returns_music_libraries_only(monkeypatch):
 
     def fake_get(url, headers=None, params=None, timeout=None):
         assert url == 'http://jellyfin.test/Library/VirtualFolders'
-        assert headers == {
-            'X-Emby-Token': 'secret',
-            'X-MediaBrowser-Token': 'secret',
-        }
+        assert headers == _jellyfin_auth_headers('secret')
+        assert 'Authorization' in headers
+        assert headers['Authorization'].startswith('MediaBrowser ')
+        assert 'Token="secret"' in headers['Authorization']
+        assert 'X-Emby-Token' not in headers
         assert params is None
         assert timeout == 10
         return FakeVirtualFoldersResponse()
@@ -1067,8 +1069,18 @@ def test_jellyfin_libraries_maps_upstream_401_to_400(monkeypatch):
     with pytest.raises(HTTPException) as exc:
         jellyfin_libraries_endpoint('jellyfin.test', 'bad-key')
     assert exc.value.status_code == 400
-    assert 'API key' in str(exc.value.detail)
+    assert 'rejected the API key' in str(exc.value.detail)
     assert calls['n'] == 2
+
+
+def test_jellyfin_auth_headers_use_mediabrowser_scheme():
+    headers = _jellyfin_auth_headers('  abc/def+1  ')
+    auth = headers['Authorization']
+    assert auth.startswith('MediaBrowser ')
+    assert 'Client="Downtify"' in auth
+    assert 'Token="abc%2Fdef%2B1"' in auth
+    assert 'X-Emby-Token' not in headers
+    assert 'X-MediaBrowser-Token' not in headers
 
 
 def test_normalized_jellyfin_library_name_removes_hidden_characters():

@@ -56,6 +56,7 @@ from fastapi.responses import JSONResponse
 from loguru import logger
 
 from . import (
+    __version__,
     artist_art,
     artist_image_options,
     artist_image_sources,
@@ -184,10 +185,26 @@ def _normalized_jellyfin_library_name(value: Any) -> str:
 
 
 def _jellyfin_auth_headers(api_key: str) -> dict[str, str]:
-    return {
-        'X-Emby-Token': api_key,
-        'X-MediaBrowser-Token': api_key,
+    """Build Jellyfin request auth headers.
+
+    Jellyfin 10.11+ can disable legacy ``X-Emby-Token`` /
+    ``X-MediaBrowser-Token`` headers, and Jellyfin 12 removes them. Use the
+    modern ``Authorization: MediaBrowser …`` scheme so freshly created API
+    keys authenticate instead of returning a misleading 401.
+    """
+    token = str(api_key or '').strip()
+    # Values in the MediaBrowser scheme are URL-encoded and quoted.
+    fields = {
+        'Client': 'Downtify',
+        'Device': 'Server',
+        'DeviceId': 'downtify-server',
+        'Version': str(__version__),
+        'Token': token,
     }
+    scheme = ', '.join(
+        f'{key}="{quote(value, safe="")}"' for key, value in fields.items()
+    )
+    return {'Authorization': f'MediaBrowser {scheme}'}
 
 
 def _jellyfin_base_url(value: str) -> str:
@@ -6189,7 +6206,11 @@ def jellyfin_libraries_endpoint(
         if e.response is not None and e.response.status_code in (401, 403):
             raise HTTPException(
                 status_code=400,
-                detail='Jellyfin API key is invalid or expired',
+                detail=(
+                    'Jellyfin rejected the API key (unauthorized). '
+                    'Confirm the URL reaches Jellyfin directly and that the '
+                    'key was copied fully from Dashboard → API Keys.'
+                ),
             )
         status = (
             e.response.status_code

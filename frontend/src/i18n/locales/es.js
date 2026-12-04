@@ -40,7 +40,7 @@ export default {
     back: 'Atrás',
     switchToLight: 'Cambiar a claro',
     switchToDark: 'Cambiar a oscuro',
-    updateAvailable: 'Actualización disponible — abrir ayuda y actualizaciones',
+    updateAvailable: 'Actualización disponible — abrir Actualizar',
     downloadCounter: '{count} descargas activas — abrir cola',
   },
   auth: {
@@ -663,7 +663,7 @@ export default {
     apiTab: 'API',
     logsTab: 'Registros',
     aboutTab: 'Acerca',
-    helpTab: 'Ayuda',
+    helpTab: 'Actualizar',
     logsHint: 'Intentos recientes de reparar metadatos e imagenes de artistas.',
     logsError: 'No se pudieron cargar los registros.',
     aboutTitle: 'Acerca de Downtify',
@@ -837,7 +837,7 @@ export default {
       'Treat Jellyfin refresh as the final step after local cleanup.',
     aboutWorkflowTip2:
       'For large libraries, repeat the workflow in small batches.',
-    helpTitle: 'Ayuda y actualizaciones',
+    helpTitle: 'Actualizaciones',
     helpSubtitle:
       'Revisa la version instalada de Downtify, busca actualizaciones en GitHub y actualiza instalaciones compatibles.',
     currentVersion: 'Version actual',
