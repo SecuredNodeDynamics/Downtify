@@ -394,6 +394,10 @@
     @apply inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-base-content/90 transition-colors active:bg-white/10;
     touch-action: manipulation;
   }
+  .mobile-app-bar-route-action {
+    position: relative;
+    z-index: 2;
+  }
   .mobile-app-bar-icon-error {
     @apply text-error active:bg-error/10;
   }

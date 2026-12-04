@@ -11,10 +11,8 @@
         />
         <span class="text-lg font-bold tracking-tight">Downtify</span>
       </div>
-      <div class="ml-auto flex items-center gap-2 sm:gap-3">
-        <DownloadCounterPill />
-
-        <div class="flex items-center gap-1 sm:gap-2">
+      <div class="ml-auto flex min-w-0 items-center gap-2 sm:gap-3">
+        <div class="flex min-w-0 items-center gap-1 sm:gap-2">
           <button
             class="icon-btn"
             @click="router.push({ name: 'List' })"
@@ -87,15 +85,18 @@
             />
             <Icon v-else icon="clarity:moon-line" class="h-5 w-5" />
           </button>
-          <button
-            type="button"
-            class="icon-btn cursor-pointer"
-            :title="t('nav.settings')"
-            @click="openSettingsModal()"
-          >
-            <Icon icon="clarity:cog-line" class="h-5 w-5" />
-          </button>
         </div>
+
+        <DownloadCounterPill />
+
+        <button
+          type="button"
+          class="icon-btn relative z-10 cursor-pointer"
+          :title="t('nav.settings')"
+          @click="openSettingsModal()"
+        >
+          <Icon icon="clarity:cog-line" class="h-5 w-5" />
+        </button>
       </div>
     </div>
   </header>

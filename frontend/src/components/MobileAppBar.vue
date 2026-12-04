@@ -16,9 +16,8 @@
 
       <h1 class="mobile-app-bar-title truncate">{{ pageTitle }}</h1>
 
-      <div class="ml-auto flex shrink-0 items-center gap-1">
+      <div class="mobile-app-bar-actions ml-auto flex shrink-0 items-center gap-1">
         <HeaderUpdateNotice compact />
-        <DownloadCounterPill compact />
         <button
           v-if="showLibraryRefresh"
           type="button"
@@ -65,10 +64,13 @@
             :class="downloadRefreshLoading ? 'animate-spin text-primary' : ''"
           />
         </button>
+        <DownloadCounterPill compact />
+        <!-- Keep page actions (e.g. Settings tab menu) after the download
+             counter so the counter glow/hit area cannot cover them. -->
         <button
           v-if="routeAction && routeAction.routeName === route.name"
           type="button"
-          class="mobile-app-bar-icon shrink-0"
+          class="mobile-app-bar-icon mobile-app-bar-route-action shrink-0"
           :title="routeAction.title || routeAction.label || ''"
           @pointerup.stop.prevent="routeAction.onClick?.()"
           @click.stop.prevent="routeAction.onClick?.()"
