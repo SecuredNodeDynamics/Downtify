@@ -189,6 +189,13 @@ class _FakeRequest:
     async def body(self) -> bytes:
         return self._body
 
+    async def json(self):
+        import json
+
+        if not self._body:
+            return {}
+        return json.loads(self._body.decode('utf-8'))
+
 
 def test_endpoint_upload_and_delete_round_trip(tmp_path, monkeypatch):
     monkeypatch.delenv(ENV_VAR, raising=False)
@@ -222,15 +229,63 @@ def test_endpoint_rejects_invalid_upload(tmp_path, monkeypatch):
     assert exc.value.status_code == 400
 
 
-def test_endpoint_upload_blocked_while_env_var_set(tmp_path, monkeypatch):
-    monkeypatch.setenv(ENV_VAR, str(tmp_path / 'mounted.txt'))
+def test_endpoint_upload_blocked_when_env_path_not_writable(
+    tmp_path, monkeypatch
+):
+    env_file = tmp_path / 'mounted.txt'
+    env_file.write_bytes(VALID_COOKIES)
+    env_file.chmod(0o444)
+    monkeypatch.setenv(ENV_VAR, str(env_file))
+    store = _store(tmp_path)
+    monkeypatch.setattr(api.state, 'cookies_store', store)
+    monkeypatch.setattr(
+        api, '_require_admin', lambda _request: {'is_admin': True}
+    )
+    monkeypatch.setattr(store, 'is_replaceable', lambda: False)
+    with pytest.raises(HTTPException) as exc:
+        asyncio.run(api.upload_cookies_endpoint(_FakeRequest(VALID_COOKIES)))
+    assert exc.value.status_code == 409
+
+
+def test_endpoint_upload_replaces_writable_env_path(tmp_path, monkeypatch):
+    env_file = tmp_path / 'mounted.txt'
+    env_file.write_bytes(VALID_COOKIES)
+    monkeypatch.setenv(ENV_VAR, str(env_file))
     monkeypatch.setattr(api.state, 'cookies_store', _store(tmp_path))
     monkeypatch.setattr(
         api, '_require_admin', lambda _request: {'is_admin': True}
     )
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(api.upload_cookies_endpoint(_FakeRequest(VALID_COOKIES)))
-    assert exc.value.status_code == 409
+    replacement = VALID_COOKIES.replace(b'some-session-value', b'env-newer')
+    uploaded = asyncio.run(
+        api.upload_cookies_endpoint(_FakeRequest(replacement))
+    )
+    assert uploaded['locked'] is True
+    assert uploaded['replaceable'] is True
+    assert uploaded['configured'] is True
+    assert env_file.read_bytes() == replacement
+
+
+def test_endpoint_import_browser_saves_jar(tmp_path, monkeypatch):
+    monkeypatch.delenv(ENV_VAR, raising=False)
+    monkeypatch.setattr(api.state, 'cookies_store', _store(tmp_path))
+    monkeypatch.setattr(
+        api, '_require_admin', lambda _request: {'is_admin': True}
+    )
+    monkeypatch.setattr(
+        api,
+        'import_cookies_from_browser',
+        lambda browser: VALID_COOKIES,
+    )
+    store = api.state.cookies_store
+    result = asyncio.run(
+        api.import_cookies_browser_endpoint(
+            _FakeRequest(b'{"browser":"chrome"}')
+        )
+    )
+    assert result['configured'] is True
+    assert result['source'] == 'upload'
+    assert store is not None
+    assert store.path.read_bytes() == VALID_COOKIES
 
 
 def test_endpoint_delete_blocked_while_env_var_set(tmp_path, monkeypatch):
@@ -242,6 +297,18 @@ def test_endpoint_delete_blocked_while_env_var_set(tmp_path, monkeypatch):
     with pytest.raises(HTTPException) as exc:
         asyncio.run(api.delete_cookies_endpoint(_FakeRequest()))
     assert exc.value.status_code == 409
+
+
+def test_status_reports_replaceable_and_browser_import(tmp_path, monkeypatch):
+    monkeypatch.delenv(ENV_VAR, raising=False)
+    monkeypatch.setattr(
+        'downtify.cookies.detect_importable_browsers',
+        lambda: ['chrome'],
+    )
+    status = _store(tmp_path).status()
+    assert status['replaceable'] is True
+    assert status['browser_import']['available'] is True
+    assert status['browser_import']['browsers'] == ['chrome']
 
 
 def test_endpoint_reports_warnings_from_upload(tmp_path, monkeypatch):

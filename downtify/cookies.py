@@ -1,14 +1,11 @@
 """Managed storage for the YouTube ``cookies.txt`` used by yt-dlp.
 
 Cookies are what get age-restricted tracks and bot-challenged downloads
-working, but until now the only way to supply them was the
-``DOWNTIFY_COOKIES_FILE`` environment variable plus a bind mount.
-
-This module keeps an uploaded ``cookies.txt`` inside the ``/data``
-volume, so it survives container updates the same way ``settings.json``
-and the Playlist Monitor database do. The environment variable still
-wins when it's set: a deployment that mounts its own cookie file stays
-in charge, and the web UI shows the upload controls as locked.
+working. An uploaded ``cookies.txt`` lives inside the ``/data`` volume so
+it survives container updates. ``DOWNTIFY_COOKIES_FILE`` still wins when
+set; if that path is writable the UI can replace the jar without unsetting
+the env var. Desktop hosts can also import cookies from a local browser
+profile via yt-dlp.
 """
 
 from __future__ import annotations
@@ -25,7 +22,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from loguru import logger
-from yt_dlp.cookies import YoutubeDLCookieJar
+from yt_dlp.cookies import YoutubeDLCookieJar, extract_cookies_from_browser
 
 #: Environment variable that pins a cookie file, bypassing this store.
 ENV_VAR = 'DOWNTIFY_COOKIES_FILE'
@@ -37,6 +34,44 @@ MAX_COOKIES_BYTES = 2 * 1024 * 1024
 _NETSCAPE_FIELD_COUNT = 7
 
 _USEFUL_DOMAINS = ('youtube.com', 'google.com')
+
+#: Browsers the import endpoint accepts (yt-dlp names).
+SUPPORTED_BROWSERS = ('chrome', 'chromium', 'firefox', 'edge', 'brave', 'opera')
+
+#: Home-relative cookie DB paths used to probe import availability.
+_BROWSER_COOKIE_HINTS: dict[str, tuple[str, ...]] = {
+    'chrome': (
+        '.config/google-chrome/Default/Cookies',
+        'Library/Application Support/Google/Chrome/Default/Cookies',
+        'AppData/Local/Google/Chrome/User Data/Default/Network/Cookies',
+        'AppData/Local/Google/Chrome/User Data/Default/Cookies',
+    ),
+    'chromium': (
+        '.config/chromium/Default/Cookies',
+        'Library/Application Support/Chromium/Default/Cookies',
+    ),
+    'firefox': (
+        '.mozilla/firefox',
+        'Library/Application Support/Firefox/Profiles',
+        'AppData/Roaming/Mozilla/Firefox/Profiles',
+    ),
+    'edge': (
+        '.config/microsoft-edge/Default/Cookies',
+        'Library/Application Support/Microsoft Edge/Default/Cookies',
+        'AppData/Local/Microsoft/Edge/User Data/Default/Network/Cookies',
+        'AppData/Local/Microsoft/Edge/User Data/Default/Cookies',
+    ),
+    'brave': (
+        '.config/BraveSoftware/Brave-Browser/Default/Cookies',
+        'Library/Application Support/BraveSoftware/Brave-Browser/Default/Cookies',
+        'AppData/Local/BraveSoftware/Brave-Browser/User Data/Default/Network/Cookies',
+    ),
+    'opera': (
+        '.config/opera/Cookies',
+        'Library/Application Support/com.operasoftware.Opera/Cookies',
+        'AppData/Roaming/Opera Software/Opera Stable/Cookies',
+    ),
+}
 
 #: ``health`` before any check ran (or after the jar was removed).
 UNKNOWN_HEALTH: dict[str, Any] = {
@@ -262,6 +297,97 @@ def private_cookiefile(ydl_opts: dict[str, Any]) -> Iterator[None]:
             os.remove(tmp)
 
 
+def _home_dir() -> Path:
+    return Path.home()
+
+
+def _firefox_profile_has_cookies(root: Path) -> bool:
+    if not root.is_dir():
+        return False
+    try:
+        for child in root.iterdir():
+            if not child.is_dir():
+                continue
+            if (child / 'cookies.sqlite').is_file():
+                return True
+    except OSError:
+        return False
+    return False
+
+
+def detect_importable_browsers() -> list[str]:
+    """Browsers whose cookie stores appear reachable on this host."""
+
+    home = _home_dir()
+    found: list[str] = []
+    for name in SUPPORTED_BROWSERS:
+        hints = _BROWSER_COOKIE_HINTS.get(name) or ()
+        for hint in hints:
+            candidate = home / hint
+            if name == 'firefox':
+                if _firefox_profile_has_cookies(candidate):
+                    found.append(name)
+                    break
+            elif candidate.is_file():
+                found.append(name)
+                break
+    return found
+
+
+def browser_import_status() -> dict[str, Any]:
+    browsers = detect_importable_browsers()
+    return {
+        'available': bool(browsers),
+        'browsers': browsers,
+    }
+
+
+def import_cookies_from_browser(browser: str) -> bytes:
+    """Extract a Netscape ``cookies.txt`` from a local browser profile.
+
+    Raises :class:`InvalidCookiesFile` when the browser name is unknown or
+    yt-dlp cannot read a usable jar (typical on Docker / headless hosts).
+    """
+
+    name = (browser or '').strip().lower()
+    if name not in SUPPORTED_BROWSERS:
+        raise InvalidCookiesFile(
+            f'Unsupported browser {browser!r}. Choose one of: '
+            + ', '.join(SUPPORTED_BROWSERS)
+        )
+    try:
+        jar = extract_cookies_from_browser(name)
+    except Exception as exc:
+        logger.opt(exception=True).warning(
+            'Browser cookie import failed for {}', name
+        )
+        raise InvalidCookiesFile(
+            f'Could not read cookies from {name}. Sign in to YouTube in '
+            f'that browser on this computer, then try again. '
+            f'({exc})'
+        ) from exc
+
+    tmp_path: Optional[Path] = None
+    try:
+        fd, raw = tempfile.mkstemp(prefix='downtify-cookies-', suffix='.txt')
+        os.close(fd)
+        tmp_path = Path(raw)
+        jar.save(str(tmp_path))
+        content = tmp_path.read_bytes()
+    except Exception as exc:
+        raise InvalidCookiesFile(
+            f'Could not export cookies from {name}: {exc}'
+        ) from exc
+    finally:
+        if tmp_path is not None:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+
+    # validate_cookies raises if the jar is empty / not Netscape.
+    validate_cookies(content)
+    return content
+
+
 class CookiesStore:
     """The uploaded ``cookies.txt``, plus the env var that overrides it."""
 
@@ -282,8 +408,30 @@ class CookiesStore:
         return os.getenv(ENV_VAR, '').strip()
 
     def is_locked(self) -> bool:
-        """Whether the env var owns cookie configuration (UI read-only)."""
+        """Whether the env var owns cookie configuration."""
         return bool(self.env_override())
+
+    def write_path(self) -> Path:
+        """Where uploads / browser imports should be written."""
+
+        env_path = self.env_override()
+        if env_path:
+            return Path(env_path)
+        return self._path
+
+    def is_replaceable(self) -> bool:
+        """Whether the active cookie path can be overwritten from the UI."""
+
+        target = self.write_path()
+        try:
+            if target.is_file():
+                return os.access(target, os.W_OK)
+            parent = target.parent
+            if not parent.exists():
+                parent.mkdir(parents=True, exist_ok=True)
+            return parent.is_dir() and os.access(parent, os.W_OK)
+        except OSError:
+            return False
 
     def active_path(self) -> Optional[Path]:
         """The cookie file yt-dlp should use, if any.
@@ -298,18 +446,33 @@ class CookiesStore:
 
     def status(self) -> dict[str, Any]:
         """Shape consumed by ``GET /api/cookies`` and the settings UI."""
-        return {**self._file_status(), 'health': dict(self.health)}
+        return {
+            **self._file_status(),
+            'health': dict(self.health),
+            'browser_import': browser_import_status(),
+        }
 
     def _file_status(self) -> dict[str, Any]:
+        replaceable = self.is_replaceable()
         env_path = self.env_override()
         if env_path:
+            path = Path(env_path)
+            updated_at = None
+            size = None
+            if path.is_file():
+                stat = path.stat()
+                size = stat.st_size
+                updated_at = datetime.fromtimestamp(
+                    stat.st_mtime, tz=timezone.utc
+                ).isoformat()
             return {
-                'configured': Path(env_path).is_file(),
+                'configured': path.is_file(),
                 'source': 'env',
                 'locked': True,
+                'replaceable': replaceable,
                 'path': env_path,
-                'size': None,
-                'updated_at': None,
+                'size': size,
+                'updated_at': updated_at,
             }
         if self._path.is_file():
             stat = self._path.stat()
@@ -317,6 +480,7 @@ class CookiesStore:
                 'configured': True,
                 'source': 'upload',
                 'locked': False,
+                'replaceable': replaceable,
                 'path': str(self._path),
                 'size': stat.st_size,
                 'updated_at': datetime.fromtimestamp(
@@ -327,6 +491,7 @@ class CookiesStore:
             'configured': False,
             'source': None,
             'locked': False,
+            'replaceable': replaceable,
             'path': None,
             'size': None,
             'updated_at': None,
@@ -335,27 +500,36 @@ class CookiesStore:
     def save(self, content: bytes) -> list[str]:
         """Validate and persist *content*, replacing any previous file.
 
-        Returns the non-fatal warnings from :func:`validate_cookies`.
+        When ``DOWNTIFY_COOKIES_FILE`` is set, writes to that path (if
+        replaceable). Returns the non-fatal warnings from
+        :func:`validate_cookies`.
         """
 
         warnings = validate_cookies(content)
-        self._path.parent.mkdir(parents=True, exist_ok=True)
+        target = self.write_path()
+        target.parent.mkdir(parents=True, exist_ok=True)
         # Write-then-replace so a failed write can't leave a truncated
         # jar behind that would break every subsequent download.
-        tmp_path = self._path.with_name(f'{self._path.name}.tmp')
+        tmp_path = target.with_name(f'{target.name}.tmp')
         tmp_path.write_bytes(content)
         # Session tokens: keep it out of reach of other users on the host.
         # Best-effort — filesystems without POSIX permissions (a Windows
         # bind mount, most notably) must not fail the upload itself.
         with contextlib.suppress(OSError):
             tmp_path.chmod(0o600)
-        tmp_path.replace(self._path)
+        tmp_path.replace(target)
         self.health = dict(UNKNOWN_HEALTH)
-        logger.info('Stored uploaded cookies file at {}', self._path)
+        logger.info('Stored uploaded cookies file at {}', target)
         return warnings
 
     def delete(self) -> bool:
-        """Remove the uploaded file. ``False`` when there was none."""
+        """Remove the uploaded file. ``False`` when there was none.
+
+        Env-locked jars are never deleted through this method — the
+        deployment owns that path.
+        """
+        if self.is_locked():
+            return False
         if not self._path.is_file():
             return False
         self._path.unlink()

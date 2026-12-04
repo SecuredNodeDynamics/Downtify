@@ -619,8 +619,29 @@
           </div>
 
           <div
+            v-if="
+              !cookiesStatus.configured ||
+              cookiesStatus.health?.state === 'signed_out'
+            "
+            class="mb-2 rounded-xl border border-white/10 bg-base-100/60 px-3 py-2.5"
+          >
+            <p
+              class="text-[11px] font-semibold uppercase tracking-wider text-base-content/45"
+            >
+              {{ t('settings.cookiesStepsTitle') }}
+            </p>
+            <ol
+              class="mt-1.5 list-decimal space-y-1 pl-4 text-[11px] text-base-content/55 text-pretty"
+            >
+              <li>{{ t('settings.cookiesStep1') }}</li>
+              <li>{{ t('settings.cookiesStep2') }}</li>
+              <li>{{ t('settings.cookiesStep3') }}</li>
+            </ol>
+          </div>
+
+          <div
             v-if="cookiesStatus.locked"
-            class="rounded-xl border border-white/10 bg-base-100/85 px-3 py-2.5 text-sm"
+            class="mb-2 rounded-xl border border-white/10 bg-base-100/85 px-3 py-2.5 text-sm"
           >
             <p>{{ t('settings.cookiesLocked') }}</p>
             <p
@@ -635,47 +656,87 @@
             >
               {{ t('settings.cookiesEnvMissing') }}
             </p>
+            <p
+              v-else-if="!cookiesCanWrite"
+              class="mt-1 text-[11px] text-warning text-pretty"
+            >
+              {{ t('settings.cookiesReadOnlyHint') }}
+            </p>
           </div>
 
-          <div v-else class="flex flex-wrap items-center gap-2">
-            <input
-              ref="cookiesPicker"
-              type="file"
-              accept=".txt,text/plain"
-              class="hidden"
-              @change="onCookiesPick"
-            />
-            <button
-              type="button"
-              class="btn btn-sm h-9 rounded-full border-white/10 bg-base-100/85 hover:bg-base-100"
-              :disabled="cookiesBusy"
-              @click="cookiesPicker?.click()"
+          <div v-if="cookiesCanWrite" class="space-y-2">
+            <p
+              v-if="cookiesBrowserImportAvailable"
+              class="text-[11px] text-base-content/45 text-pretty"
             >
-              {{
-                cookiesStatus.configured
-                  ? t('settings.cookiesReplace')
-                  : t('settings.cookiesUpload')
-              }}
-            </button>
-            <button
-              v-if="cookiesStatus.configured"
-              type="button"
-              class="btn btn-sm h-9 rounded-full border-error/30 text-error hover:bg-error/10"
-              :disabled="cookiesBusy"
-              @click="onCookiesRemove"
+              {{ t('settings.cookiesImportHint') }}
+            </p>
+            <p
+              v-else
+              class="text-[11px] text-base-content/40 text-pretty"
             >
-              {{ t('common.delete') }}
-            </button>
-            <span
-              v-if="cookiesStatus.configured && cookiesStatus.updated_at"
-              class="text-[11px] text-base-content/50"
-            >
-              {{
-                t('settings.cookiesUpdated', {
-                  when: cookiesRelativeTime(cookiesStatus.updated_at),
-                })
-              }}
-            </span>
+              {{ t('settings.cookiesImportUnavailable') }}
+            </p>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                v-for="browser in cookiesImportBrowsers"
+                :key="browser"
+                type="button"
+                class="btn btn-sm h-9 rounded-full border-primary/30 bg-primary/10 text-primary hover:bg-primary/20"
+                :disabled="cookiesBusy || cookiesImporting"
+                @click="onCookiesImport(browser)"
+              >
+                <span
+                  v-if="cookiesImporting"
+                  class="loading loading-spinner loading-xs"
+                />
+                <span v-else>
+                  {{
+                    t('settings.cookiesImportFrom', {
+                      browser: cookiesBrowserLabel(browser),
+                    })
+                  }}
+                </span>
+              </button>
+              <input
+                ref="cookiesPicker"
+                type="file"
+                accept=".txt,text/plain"
+                class="hidden"
+                @change="onCookiesPick"
+              />
+              <button
+                type="button"
+                class="btn btn-sm h-9 rounded-full border-white/10 bg-base-100/85 hover:bg-base-100"
+                :disabled="cookiesBusy || cookiesImporting"
+                @click="cookiesPicker?.click()"
+              >
+                {{
+                  cookiesStatus.configured
+                    ? t('settings.cookiesReplace')
+                    : t('settings.cookiesUpload')
+                }}
+              </button>
+              <button
+                v-if="cookiesStatus.configured && !cookiesStatus.locked"
+                type="button"
+                class="btn btn-sm h-9 rounded-full border-error/30 text-error hover:bg-error/10"
+                :disabled="cookiesBusy || cookiesImporting"
+                @click="onCookiesRemove"
+              >
+                {{ t('common.delete') }}
+              </button>
+              <span
+                v-if="cookiesStatus.configured && cookiesStatus.updated_at"
+                class="text-[11px] text-base-content/50"
+              >
+                {{
+                  t('settings.cookiesUpdated', {
+                    when: cookiesRelativeTime(cookiesStatus.updated_at),
+                  })
+                }}
+              </span>
+            </div>
           </div>
 
           <div
@@ -1792,8 +1853,12 @@ const {
   status: cookiesStatus,
   busy: cookiesBusy,
   checking: cookiesChecking,
+  importing: cookiesImporting,
   error: cookiesError,
   warnings: cookiesWarnings,
+  canWrite: cookiesCanWrite,
+  importBrowsers: cookiesImportBrowsers,
+  browserImportAvailable: cookiesBrowserImportAvailable,
 } = cookies
 const cookiesPicker = ref(null)
 const {
@@ -2640,6 +2705,16 @@ async function onCookiesPick(event) {
   event.target.value = ''
   if (!file) return
   await cookies.upload(file)
+}
+
+function cookiesBrowserLabel(browser) {
+  const name = String(browser || '').trim()
+  if (!name) return ''
+  return name.charAt(0).toUpperCase() + name.slice(1)
+}
+
+async function onCookiesImport(browser) {
+  await cookies.importFromBrowser(browser)
 }
 
 async function onCookiesRemove() {

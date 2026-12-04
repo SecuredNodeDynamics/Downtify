@@ -34,6 +34,7 @@ ADMIN_API_PATHS = frozenset({
     '/api/settings/update',
     '/api/cookies',
     '/api/cookies/check',
+    '/api/cookies/import-browser',
     '/api/library/genres/refresh',
     '/api/library/genres/cancel',
 })

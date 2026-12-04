@@ -7,7 +7,7 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** Genre labels for Android Auto, decoded from on-disk audio tags. */
+/** On-disk audio tags for Android Auto browse/playback metadata. */
 final class AutoLibraryTags {
 
     private static final Pattern ID3_NUMBER = Pattern.compile(
@@ -84,7 +84,7 @@ final class AutoLibraryTags {
         "Native American",
         "Cabaret",
         "New Wave",
-        "Psychedelic",
+        "Psychadelic",
         "Rave",
         "Showtunes",
         "Trailer",
@@ -98,7 +98,7 @@ final class AutoLibraryTags {
         "Rock & Roll",
         "Hard Rock",
         "Folk",
-        "Folk/Rock",
+        "Folk-Rock",
         "National Folk",
         "Swing",
         "Fast Fusion",
@@ -140,7 +140,7 @@ final class AutoLibraryTags {
         "Duet",
         "Punk Rock",
         "Drum Solo",
-        "A cappella",
+        "A capella",
         "Euro-House",
         "Dance Hall",
         "Goa",
@@ -167,17 +167,65 @@ final class AutoLibraryTags {
         "Synthpop",
     };
 
+    static final class Tags {
+
+        final String title;
+        final String artist;
+        final String album;
+        final String genre;
+        final byte[] embeddedArt;
+
+        Tags(
+            String title,
+            String artist,
+            String album,
+            String genre,
+            byte[] embeddedArt
+        ) {
+            this.title = title == null ? "" : title.trim();
+            this.artist = artist == null ? "" : artist.trim();
+            this.album = album == null ? "" : album.trim();
+            this.genre = genre == null ? "" : genre.trim();
+            this.embeddedArt = embeddedArt;
+        }
+
+        static Tags empty() {
+            return new Tags("", "", "", "", null);
+        }
+    }
+
     private AutoLibraryTags() {}
 
-    static String readGenre(File file) {
+    static Tags readTags(File file) {
         MediaMetadataRetriever retriever = new MediaMetadataRetriever();
         try {
             retriever.setDataSource(file.getAbsolutePath());
-            return decodeGenre(
+            String title = retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_TITLE
+            );
+            String artist = retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_ARTIST
+            );
+            if (artist == null || artist.trim().isEmpty()) {
+                artist = retriever.extractMetadata(
+                    MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST
+                );
+            }
+            String album = retriever.extractMetadata(
+                MediaMetadataRetriever.METADATA_KEY_ALBUM
+            );
+            String genre = decodeGenre(
                 retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_GENRE)
             );
+            byte[] art = null;
+            try {
+                art = retriever.getEmbeddedPicture();
+            } catch (Exception ignored) {
+                // Some containers throw on missing art.
+            }
+            return new Tags(title, artist, album, genre, art);
         } catch (Exception ignored) {
-            return "";
+            return Tags.empty();
         } finally {
             try {
                 retriever.release();
@@ -185,6 +233,10 @@ final class AutoLibraryTags {
                 // Ignore close failures after a successful or failed read.
             }
         }
+    }
+
+    static String readGenre(File file) {
+        return readTags(file).genre;
     }
 
     static String decodeGenre(String raw) {
@@ -230,5 +282,11 @@ final class AutoLibraryTags {
     static String displayGenre(String tagged) {
         String decoded = decodeGenre(tagged);
         return decoded.isEmpty() ? "Unknown genre" : decoded;
+    }
+
+    /** Prefer non-empty tag values over path heuristics. */
+    static String prefer(String tagged, String fallback) {
+        if (tagged != null && !tagged.trim().isEmpty()) return tagged.trim();
+        return fallback == null ? "" : fallback;
     }
 }

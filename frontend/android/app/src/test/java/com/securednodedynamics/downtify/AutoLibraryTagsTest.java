@@ -31,4 +31,10 @@ public class AutoLibraryTagsTest {
         assertTrue(names.contains("Hip-Hop"));
         assertTrue(names.contains("Rap"));
     }
+
+    @Test
+    public void preferChoosesTaggedOverPathFallback() {
+        assertEquals("From tag", AutoLibraryTags.prefer("From tag", "From path"));
+        assertEquals("From path", AutoLibraryTags.prefer("", "From path"));
+    }
 }

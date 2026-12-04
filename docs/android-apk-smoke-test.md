@@ -64,8 +64,12 @@ Use a release-signed APK built with `bash scripts/build-android-apk.sh`.
 
 - [ ] Connect to Android Auto or the Desktop Head Unit.
 - [ ] Confirm Downtify appears in the app list.
-- [ ] Browse Artists, Albums, Genres, and Tracks.
+- [ ] Confirm root tabs are Listen, Artists, Albums, and Genres (no flat All Tracks).
+- [ ] Listen → Shuffle all starts playback; Recently played / Recently added open track lists.
+- [ ] Artists → letter bucket → artist → track; Albums → letter → album → track.
+- [ ] Confirm album/track rows show cover art when tags or folder covers exist.
 - [ ] Press play on an artist, album, genre, and track row.
+- [ ] Search by title/artist and play a result.
 - [ ] Confirm the active track shows in Android Auto.
 
 ## Update install

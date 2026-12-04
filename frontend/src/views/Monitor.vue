@@ -126,7 +126,7 @@
                   :key="`${result.kind}:${result.spotify_id}`"
                   type="button"
                   class="flex w-full items-center gap-3 px-3 py-2.5 text-left transition-colors hover:bg-primary/10"
-                  @click="selectTarget(result)"
+                  @click="onSearchResultClick(result)"
                 >
                   <CoverImage
                     :src="resultCover(result)"
@@ -149,10 +149,21 @@
                       {{ result.name }}
                     </p>
                     <p class="truncate text-xs text-base-content/45">
-                      {{ result.subtitle || t('monitor.selectTarget') }}
+                      {{
+                        monitoredMatchForResult(result)
+                          ? t('monitor.alreadyWatching')
+                          : result.subtitle || t('monitor.selectTarget')
+                      }}
                     </p>
                   </div>
+                  <span
+                    v-if="monitoredMatchForResult(result)"
+                    class="shrink-0 rounded-full bg-primary/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary"
+                  >
+                    {{ t('monitor.alreadyWatching') }}
+                  </span>
                   <Icon
+                    v-else
                     icon="clarity:plus-circle-line"
                     class="h-5 w-5 shrink-0 text-primary"
                   />
@@ -373,10 +384,18 @@
               class="h-12 w-12 text-base-content/20 mb-4"
             />
             <p class="text-base-content/50 text-sm">
-              {{ t('monitor.empty') }}
+              {{
+                listSearchActive
+                  ? t('monitor.emptyFilter')
+                  : t('monitor.empty')
+              }}
             </p>
             <p class="text-base-content/40 text-xs mt-1">
-              {{ t('monitor.emptyHint') }}
+              {{
+                listSearchActive
+                  ? t('monitor.emptyFilterHint')
+                  : t('monitor.emptyHint')
+              }}
             </p>
           </div>
 
@@ -384,11 +403,14 @@
             <li
               v-for="pl in filteredPlaylists"
               :key="pl.id"
+              :id="`monitor-card-${pl.id}`"
               class="monitor-card rounded-2xl border bg-base-100/55 p-3 shadow-lg shadow-black/10"
               :class="
-                isSelected(pl.id)
-                  ? 'border-primary/50 ring-1 ring-primary/30'
-                  : 'border-white/10'
+                highlightedId === pl.id
+                  ? 'border-primary/60 ring-2 ring-primary/40'
+                  : isSelected(pl.id)
+                    ? 'border-primary/50 ring-1 ring-primary/30'
+                    : 'border-white/10'
               "
             >
               <div class="flex gap-3 min-w-0 overflow-hidden">
@@ -619,6 +641,8 @@ const intervalOptions = [
 ]
 
 const playlists = ref([])
+const highlightedId = ref(null)
+let highlightTimer = 0
 const loading = ref(false)
 const loadError = ref('')
 const adding = ref(false)
@@ -687,12 +711,25 @@ const ownerProfiles = computed(() => {
     )
 })
 
+const listSearchActive = computed(() => {
+  const query = trimmedTargetQuery.value
+  return query.length >= 2 && !isSpotifyMonitorUrl(query)
+})
+
 const filteredPlaylists = computed(() => {
   const kind = newKind.value
   const filter = ownerFilter.value
   const myId = Number(user.value?.id || 0)
+  const needle = listSearchActive.value
+    ? trimmedTargetQuery.value.toLocaleLowerCase()
+    : ''
   return playlists.value.filter((pl) => {
     if (pl.kind !== kind) return false
+    if (needle) {
+      const name = String(pl.name || '').toLocaleLowerCase()
+      const url = String(pl.url || '').toLocaleLowerCase()
+      if (!name.includes(needle) && !url.includes(needle)) return false
+    }
     if (!isAdmin.value || filter === 'all') return true
     const ownerId = Number(pl.owner_id ?? pl.user_id ?? 0)
     if (filter === 'mine') return ownerId === myId || ownerId === 0
@@ -719,6 +756,46 @@ function clearTargetSearch() {
   selectedTarget.value = null
   targetSearchResults.value = []
   targetSearchError.value = ''
+  highlightedId.value = null
+}
+
+function monitoredMatchForResult(result) {
+  const spotifyId = String(result?.spotify_id || '').trim()
+  const kind = String(result?.kind || newKind.value || '').trim()
+  if (!spotifyId || !kind) return null
+  return (
+    playlists.value.find(
+      (pl) =>
+        String(pl.spotify_id || '').trim() === spotifyId &&
+        String(pl.kind || '').trim() === kind
+    ) || null
+  )
+}
+
+function focusMonitoredItem(pl) {
+  if (!pl?.id) return
+  highlightedId.value = pl.id
+  window.clearTimeout(highlightTimer)
+  highlightTimer = window.setTimeout(() => {
+    if (highlightedId.value === pl.id) highlightedId.value = null
+  }, 2500)
+  window.requestAnimationFrame(() => {
+    const el = document.getElementById(`monitor-card-${pl.id}`)
+    el?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+  })
+}
+
+function onSearchResultClick(result) {
+  const existing = monitoredMatchForResult(result)
+  if (existing) {
+    selectedTarget.value = null
+    targetSearchResults.value = []
+    targetSearchError.value = ''
+    newUrl.value = existing.name || result.name || ''
+    focusMonitoredItem(existing)
+    return
+  }
+  selectTarget(result)
 }
 
 function selectTarget(result) {
@@ -733,18 +810,60 @@ function resultCover(result) {
   return imageUrl ? API.searchCoverUrl(imageUrl, 160) : ''
 }
 
+function localMonitorSearchMatches(query, kind) {
+  const needle = String(query || '')
+    .trim()
+    .toLocaleLowerCase()
+  if (needle.length < 2) return []
+  return playlists.value
+    .filter((pl) => {
+      if (String(pl.kind || '') !== kind) return false
+      const name = String(pl.name || '').toLocaleLowerCase()
+      return name.includes(needle)
+    })
+    .map((pl) => ({
+      spotify_id: String(pl.spotify_id || '').trim(),
+      name: pl.name,
+      kind: pl.kind,
+      url: pl.url,
+      image_url: pl.image_url || '',
+      subtitle: t('monitor.alreadyWatching'),
+    }))
+    .filter((item) => item.spotify_id)
+}
+
+function mergeSearchResults(remote, local) {
+  const seen = new Set()
+  const out = []
+  for (const item of [...local, ...remote]) {
+    const id = String(item?.spotify_id || '').trim()
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    out.push(item)
+  }
+  return out.slice(0, 8)
+}
+
 async function runTargetSearch(seq, query, kind) {
   targetSearchLoading.value = true
   targetSearchError.value = ''
+  const local = localMonitorSearchMatches(query, kind)
   try {
     const res = await monitorAPI.searchMonitorTargets(query, kind, 6)
     if (seq !== targetSearchSeq) return
-    targetSearchResults.value = res.data?.results || []
+    targetSearchResults.value = mergeSearchResults(
+      res.data?.results || [],
+      local
+    )
   } catch (err) {
     if (seq !== targetSearchSeq) return
-    targetSearchResults.value = []
-    targetSearchError.value =
-      err?.response?.data?.detail || err?.message || t('monitor.searchFailed')
+    // Still show already-monitored matches when Spotify search fails.
+    targetSearchResults.value = local
+    targetSearchError.value = local.length
+      ? ''
+      : err?.response?.data?.detail ||
+        err?.message ||
+        t('monitor.searchFailed')
   } finally {
     if (seq === targetSearchSeq) {
       targetSearchLoading.value = false
@@ -976,6 +1095,14 @@ function intervalDirty(pl) {
 
 async function onAdd() {
   addError.value = ''
+  if (selectedTarget.value) {
+    const existing = monitoredMatchForResult(selectedTarget.value)
+    if (existing) {
+      addError.value = t('monitor.alreadyWatchingHint')
+      focusMonitoredItem(existing)
+      return
+    }
+  }
   adding.value = true
   try {
     const res = await monitorAPI.addMonitoredPlaylist(
@@ -1162,6 +1289,8 @@ onMounted(() => {
   window.addEventListener(AUTH_CHANGED_EVENT, onAuthChanged)
 })
 onBeforeUnmount(() => {
+  window.clearTimeout(highlightTimer)
+  window.clearTimeout(targetSearchTimer)
   window.removeEventListener(PROFILE_SYNCED_EVENT, load)
   window.removeEventListener(AUTH_CHANGED_EVENT, onAuthChanged)
 })

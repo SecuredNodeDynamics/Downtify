@@ -19,6 +19,8 @@ from .library_index import notify_library_changed
 MONITOR_LOOP_INTERVAL = 60  # seconds between loop sweeps
 # Default check cadence for newly watched playlists/artists (1 week).
 DEFAULT_MONITOR_INTERVAL_MINUTES = 60 * 24 * 7
+# Soft limit so a single artist sweep cannot enqueue a multi-thousand backlog.
+ARTIST_MONITOR_DOWNLOAD_CAP = 30
 
 
 def _now_iso() -> str:
@@ -407,6 +409,15 @@ async def _fetch_monitored_tracks(
     )
 
 
+async def _monitor_item_still_enabled(
+    db: PlaylistMonitorDB, item_id: int
+) -> bool:
+    """True when the row still exists and monitoring is enabled."""
+
+    current = await asyncio.to_thread(db.get_playlist, item_id)
+    return current is not None and bool(current.enabled)
+
+
 async def check_monitored(
     item: MonitoredPlaylist,
     db: PlaylistMonitorDB,
@@ -420,6 +431,14 @@ async def check_monitored(
     """Fetch a monitored playlist or artist, download new tracks."""
 
     label = 'artist' if item.kind == 'artist' else 'playlist'
+    if not await _monitor_item_still_enabled(db, item.id):
+        logger.info(
+            'Skipping monitored {} "{}" — paused or removed',
+            label,
+            item.name,
+        )
+        return 0
+
     logger.info(
         'Checking monitored {} "{}" ({})',
         label,
@@ -433,6 +452,15 @@ async def check_monitored(
         logger.exception('Failed to fetch {} {}', label, item.spotify_id)
         await asyncio.to_thread(
             db.update_playlist, item.id, last_checked=_now_iso()
+        )
+        return 0
+
+    # Long Spotify fetches can outlive a Pause click — stop before enqueueing.
+    if not await _monitor_item_still_enabled(db, item.id):
+        logger.info(
+            'Aborting monitored {} "{}" after fetch — paused during check',
+            label,
+            item.name,
         )
         return 0
 
@@ -508,6 +536,19 @@ async def check_monitored(
 
         new_tracks.append(t)
 
+    if new_tracks and item.kind == 'artist':
+        deferred = len(new_tracks) - ARTIST_MONITOR_DOWNLOAD_CAP
+        if deferred > 0:
+            logger.info(
+                'Artist monitor "{}" has {} new track(s); '
+                'downloading {} this sweep ({} deferred)',
+                item.name,
+                len(new_tracks),
+                ARTIST_MONITOR_DOWNLOAD_CAP,
+                deferred,
+            )
+            new_tracks = new_tracks[:ARTIST_MONITOR_DOWNLOAD_CAP]
+
     if new_tracks:
         logger.info(
             'Found {} track(s) to download in {} "{}"',
@@ -518,6 +559,17 @@ async def check_monitored(
 
     downloaded = 0
     for song in new_tracks:
+        # Pause must stop a sweep that already started (large artist backfills
+        # can run for hours). Re-read enabled before each download.
+        if not await _monitor_item_still_enabled(db, item.id):
+            logger.info(
+                'Stopping monitored {} "{}" after {} download(s) — paused',
+                label,
+                item.name,
+                downloaded,
+            )
+            return downloaded
+
         track_id = song['song_id']
         pl_name = item.name
 

@@ -1001,6 +1001,10 @@ function checkCookies() {
   return API.post('/api/cookies/check')
 }
 
+function importCookiesFromBrowser(browser) {
+  return API.post('/api/cookies/import-browser', { browser })
+}
+
 function getSettings() {
   return API.get('/api/settings', { params: { client_id: sessionID } })
 }
@@ -1338,6 +1342,7 @@ export default {
   uploadCookies,
   deleteCookies,
   checkCookies,
+  importCookiesFromBrowser,
   getSettings,
   setSettings,
   getJellyfinLibraries,

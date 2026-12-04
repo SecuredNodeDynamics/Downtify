@@ -10,6 +10,7 @@ import pytest
 from downtify import api
 from downtify.downloader import Downloader
 from downtify.monitor import (
+    ARTIST_MONITOR_DOWNLOAD_CAP,
     DEFAULT_MONITOR_INTERVAL_MINUTES,
     PlaylistMonitorDB,
     check_monitored,
@@ -329,3 +330,166 @@ async def test_check_monitored_does_not_repeat_terminal_download_failure(
 
     download.assert_called_once()
     assert db.get_track_filenames(artist.id) == {'trk-fail': None}
+
+
+@pytest.mark.asyncio
+async def test_check_monitored_stops_when_paused_mid_sweep(
+    tmp_path: Path,
+) -> None:
+    db = PlaylistMonitorDB(tmp_path / 'monitor.db')
+    artist = db.add_playlist(
+        'ar-pause',
+        'Pause Artist',
+        'https://open.spotify.com/artist/ar-pause',
+        kind='artist',
+    )
+    downloader = Downloader(tmp_path / 'downloads', audio_format='m4a')
+    songs = [
+        {
+            'song_id': f'ptrk{i}',
+            'name': f'Song {i}',
+            'artists': ['Pause Artist'],
+            'album_name': 'Album',
+        }
+        for i in range(5)
+    ]
+    loop = pytest.importorskip('asyncio').get_running_loop()
+    downloaded_ids: list[str] = []
+
+    def fake_download(song, progress_callback=None, subdir=''):
+        downloaded_ids.append(song['song_id'])
+        if len(downloaded_ids) == 1:
+            db.update_playlist(artist.id, enabled=False)
+        basename = downloader._format_basename(song)
+        rel = f'{basename}.m4a'
+        (downloader.download_dir / rel).write_bytes(b'audio')
+        return rel
+
+    with (
+        patch(
+            'downtify.monitor._fetch_monitored_tracks',
+            new=AsyncMock(return_value=songs),
+        ),
+        patch('downtify.monitor.spotify.track_from_id', return_value={}),
+        patch.object(downloader, 'download', side_effect=fake_download),
+    ):
+        count = await check_monitored(
+            artist,
+            db,
+            downloader,
+            broadcast=AsyncMock(),
+            loop=loop,
+        )
+
+    assert count == 1
+    assert downloaded_ids == ['ptrk0']
+    assert db.get_playlist(artist.id).enabled is False
+
+
+@pytest.mark.asyncio
+async def test_check_monitored_caps_artist_downloads_per_sweep(
+    tmp_path: Path,
+) -> None:
+    db = PlaylistMonitorDB(tmp_path / 'monitor.db')
+    artist = db.add_playlist(
+        'ar-cap',
+        'Cap Artist',
+        'https://open.spotify.com/artist/ar-cap',
+        kind='artist',
+    )
+    downloader = Downloader(tmp_path / 'downloads', audio_format='m4a')
+    songs = [
+        {
+            'song_id': f'trk{i}',
+            'name': f'Song {i}',
+            'artists': ['Cap Artist'],
+            'album_name': 'Album',
+        }
+        for i in range(ARTIST_MONITOR_DOWNLOAD_CAP + 15)
+    ]
+    loop = pytest.importorskip('asyncio').get_running_loop()
+    downloaded_ids: list[str] = []
+
+    def fake_download(song, progress_callback=None, subdir=''):
+        downloaded_ids.append(song['song_id'])
+        basename = downloader._format_basename(song)
+        rel = f'{basename}.m4a'
+        (downloader.download_dir / rel).write_bytes(b'audio')
+        return rel
+
+    with (
+        patch(
+            'downtify.monitor._fetch_monitored_tracks',
+            new=AsyncMock(return_value=songs),
+        ),
+        patch('downtify.monitor.spotify.track_from_id', return_value={}),
+        patch.object(downloader, 'download', side_effect=fake_download),
+    ):
+        count = await check_monitored(
+            artist,
+            db,
+            downloader,
+            broadcast=AsyncMock(),
+            loop=loop,
+        )
+
+    assert count == ARTIST_MONITOR_DOWNLOAD_CAP
+    assert len(downloaded_ids) == ARTIST_MONITOR_DOWNLOAD_CAP
+    known = db.get_track_filenames(artist.id)
+    assert len(known) == ARTIST_MONITOR_DOWNLOAD_CAP
+    assert 'trk0' in known
+    assert f'trk{ARTIST_MONITOR_DOWNLOAD_CAP}' not in known
+
+
+@pytest.mark.asyncio
+async def test_check_monitored_playlist_not_capped_like_artists(
+    tmp_path: Path,
+) -> None:
+    db = PlaylistMonitorDB(tmp_path / 'monitor.db')
+    playlist = db.add_playlist(
+        'pl-cap',
+        'Cap Playlist',
+        'https://open.spotify.com/playlist/pl-cap',
+        kind='playlist',
+    )
+    downloader = Downloader(tmp_path / 'downloads', audio_format='m4a')
+    songs = [
+        {
+            'song_id': f'ptrk{i}',
+            'name': f'PSong {i}',
+            'artists': ['Someone'],
+            'album_name': 'Album',
+            'year': '2020',
+        }
+        for i in range(ARTIST_MONITOR_DOWNLOAD_CAP + 5)
+    ]
+    loop = pytest.importorskip('asyncio').get_running_loop()
+    downloaded_ids: list[str] = []
+
+    def fake_download(song, progress_callback=None, subdir=''):
+        downloaded_ids.append(song['song_id'])
+        basename = downloader._format_basename(song)
+        rel = f'{subdir}/{basename}.m4a' if subdir else f'{basename}.m4a'
+        path = downloader.download_dir / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'audio')
+        return rel
+
+    with (
+        patch(
+            'downtify.monitor._fetch_monitored_tracks',
+            new=AsyncMock(return_value=songs),
+        ),
+        patch('downtify.monitor.spotify.track_from_id', return_value={}),
+        patch.object(downloader, 'download', side_effect=fake_download),
+    ):
+        count = await check_monitored(
+            playlist,
+            db,
+            downloader,
+            broadcast=AsyncMock(),
+            loop=loop,
+        )
+
+    assert count == len(songs)
+    assert len(downloaded_ids) == len(songs)

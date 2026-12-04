@@ -577,6 +577,9 @@ export default {
       'No se encontraron coincidencias. Prueba con un nombre más específico.',
     selectTarget: 'Seleccionar para vigilar',
     selectedTarget: 'Listo para vigilar',
+    alreadyWatching: 'Ya en vigilancia',
+    alreadyWatchingHint:
+      'Ese artista o lista ya está en tu lista de vigilancia.',
     clearSearch: 'Limpiar búsqueda',
     watch: 'Vigilar',
     failedAdd: 'No se pudo añadir. Comprueba la URL e inténtalo de nuevo.',
@@ -585,6 +588,8 @@ export default {
     empty: 'Aún no hay nada vigilado.',
     emptyHint:
       'Pega un enlace de lista o artista de Spotify arriba para empezar.',
+    emptyFilter: 'Ningún elemento vigilado coincide con esta búsqueda.',
+    emptyFilterHint: 'Borra la búsqueda para ver toda tu lista de vigilancia.',
     active: 'Activa',
     paused: 'Pausada',
     everyInterval: 'Cada {interval}',
@@ -881,17 +886,29 @@ export default {
     manualUpdateCommands: 'Ejecuta estos comandos en el host Docker:',
     viewRelease: 'Ver version',
     audioSource: 'Fuente de audio',
-    cookies: 'Cookies de YouTube',
+    cookies: 'Conexión a YouTube',
     cookiesHint:
-      'Algunas pistas — especialmente las explícitas — solo se reproducen con una cuenta de adulto iniciada. Sube un cookies.txt exportado desde un navegador con sesión en YouTube.',
-    cookiesOn: 'Configurado',
-    cookiesUpload: 'Subir cookies.txt',
+      'Conecta una cuenta de YouTube para poder descargar pistas con restricción de edad o explícitas.',
+    cookiesOn: 'Conectado',
+    cookiesStepsTitle: 'Cómo conectar',
+    cookiesStep1:
+      'Inicia sesión en YouTube en Chrome, Firefox o Edge en este equipo.',
+    cookiesStep2:
+      'Importa desde ese navegador abajo — o sube un archivo cookies.txt de una extensión.',
+    cookiesStep3:
+      'Espera a que el estado diga Sesión iniciada. Después Downtify mantiene la sesión.',
+    cookiesUpload: 'Subir archivo',
     cookiesReplace: 'Reemplazar',
+    cookiesImportFrom: 'Importar desde {browser}',
+    cookiesImportHint:
+      'Lo más rápido en escritorio: usa el inicio de sesión de YouTube del navegador en este equipo.',
+    cookiesImportUnavailable:
+      'La importación desde el navegador no está disponible en este servidor (habitual en Docker). Sube un cookies.txt.',
     cookiesUpdated: 'Actualizado {when}',
     cookiesSaved: 'Cookies guardadas',
     cookiesDeleteTitle: '¿Eliminar el cookies.txt guardado?',
     cookiesLocked:
-      'Configurado por la variable de entorno DOWNTIFY_COOKIES_FILE.',
+      'Gestionado por el servidor (DOWNTIFY_COOKIES_FILE). Aún puedes reemplazar el archivo si la ruta es escribible.',
     cookiesEnvMissing:
       'Esa ruta no existe dentro del contenedor — revisa el volumen montado.',
     cookiesCheck: 'Comprobar ahora',
@@ -903,9 +920,11 @@ export default {
     cookiesStateUnknown: 'Aún no comprobado',
     cookiesBotCheck: 'comprobación de bot {when}',
     cookiesSignedOutHint:
-      'YouTube ya no acepta estas cookies. Inicia sesión en YouTube en una ventana privada, exporta un cookies.txt nuevo, cierra la ventana y súbelo aquí.',
+      'YouTube cerró esta sesión. Vuelve a importar desde el navegador o sube un cookies.txt nuevo desde una ventana privada (y ciérrala después).',
     cookiesKeepAliveHint:
-      'Downtify renueva la sesión cada pocos minutos y tras cada descarga para que el archivo no caduque solo.',
+      'Tras conectar una vez, Downtify renueva la sesión automáticamente para que no caduque sola.',
+    cookiesReadOnlyHint:
+      'Este archivo de cookies es de solo lectura. Montalo sin :ro, o quita DOWNTIFY_COOKIES_FILE para gestionarlo en Ajustes.',
     lyricsSource: 'Fuente de letras',
     lyricsHint: 'solo lrclib está activo',
     downloadLyrics: 'Descargar letras',

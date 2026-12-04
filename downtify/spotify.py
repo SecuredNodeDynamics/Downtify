@@ -927,8 +927,46 @@ def _album_ids_from_discography_item(
     _append_album_id(item.get('uri') or '', ids, seen)
 
 
+# Own releases only. Never ingest appearsOn / compilations / popular junk —
+# those expand to full foreign albums and flood artist monitors.
+_DISCOGRAPHY_ALBUM_SECTIONS = ('albums', 'singles')
+
+
+def _normalize_artist_credit(name: str) -> str:
+    """Casefold + strip light punctuation for credit matching."""
+
+    text = (name or '').casefold().strip()
+    if not text:
+        return ''
+    return re.sub(r'[\s\u2010-\u2015\'\"`._/\\|,;:!?()\[\]{}]+', '', text)
+
+
+def _track_credits_artist(track: dict[str, Any], artist_name: str) -> bool:
+    """True when *artist_name* matches a credited artist on the track."""
+
+    needle = _normalize_artist_credit(artist_name)
+    if not needle:
+        return False
+    artists = track.get('artists') or []
+    if isinstance(artists, str):
+        artists = [artists]
+    for entry in artists:
+        if isinstance(entry, dict):
+            label = entry.get('name') or entry.get('title') or ''
+        else:
+            label = str(entry or '')
+        if _normalize_artist_credit(label) == needle:
+            return True
+    return False
+
+
 def _album_ids_from_discography(data: dict[str, Any]) -> list[str]:
-    """Collect unique album IDs from a queryArtistDiscography payload."""
+    """Collect unique album IDs from a queryArtistDiscography payload.
+
+    Only ``albums`` and ``singles`` are used. ``appearsOn``, ``compilations``,
+    and other sections are ignored so foreign albums never enter artist
+    monitors.
+    """
 
     ids: list[str] = []
     seen: set[str] = set()
@@ -941,7 +979,8 @@ def _album_ids_from_discography(data: dict[str, Any]) -> list[str]:
     discography = root.get('discography') or {}
     if not isinstance(discography, dict):
         return ids
-    for section in discography.values():
+    for key in _DISCOGRAPHY_ALBUM_SECTIONS:
+        section = discography.get(key)
         if not isinstance(section, dict):
             continue
         items = section.get('items') or []
@@ -957,6 +996,9 @@ def _artist_tracks_from_payload(
     artist_id: str, payload: dict[str, Any]
 ) -> list[dict[str, Any]]:
     entity = _entity_from(payload)
+    artist_name = str(
+        entity.get('name') or entity.get('title') or ''
+    ).strip()
     token = _token_from_embed_payload(payload)
     songs: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -966,9 +1008,14 @@ def _artist_tracks_from_payload(
             for album_id in _album_ids_from_discography(discography):
                 for track in album_tracks_from_id(album_id):
                     tid = track.get('song_id')
-                    if tid and tid not in seen:
-                        seen.add(tid)
-                        songs.append(track)
+                    if not tid or tid in seen:
+                        continue
+                    if artist_name and not _track_credits_artist(
+                        track, artist_name
+                    ):
+                        continue
+                    seen.add(tid)
+                    songs.append(track)
         except Exception:
             logger.opt(exception=True).warning(
                 'GraphQL artist discography failed for {}; '

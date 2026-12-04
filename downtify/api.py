@@ -75,6 +75,8 @@ from .cookies import (
     MAX_COOKIES_BYTES,
     CookiesStore,
     InvalidCookiesFile,
+    browser_import_status,
+    import_cookies_from_browser,
 )
 from .cover_art import clear_cover_cache, cover_response_for_file
 from .cover_art import resize_image_bytes as cover_art_resize
@@ -2438,6 +2440,7 @@ def get_capabilities() -> dict[str, Any]:
     return {
         'ffmpeg': audio_caps.ffmpeg_available(),
         'audio_formats': audio_caps.available_audio_formats(),
+        'cookies_browser_import': browser_import_status(),
     }
 
 
@@ -5692,12 +5695,25 @@ def _require_cookies_store() -> CookiesStore:
     return state.cookies_store
 
 
+def _cookies_write_forbidden(store: CookiesStore) -> Optional[str]:
+    """Return an error detail when the UI must not replace the jar."""
+
+    if store.is_locked() and not store.is_replaceable():
+        return (
+            'Cookies are configured through DOWNTIFY_COOKIES_FILE and that '
+            'path is not writable. Mount it without :ro, or unset the '
+            'variable to manage cookies in /data instead.'
+        )
+    return None
+
+
 @router.get('/api/cookies')
 def get_cookies_endpoint(request: Request) -> dict[str, Any]:
     """Current cookie configuration, for the settings UI.
 
-    ``locked`` means ``DOWNTIFY_COOKIES_FILE`` is set: that deployment
-    manages its own cookie file, so uploads and deletions are refused.
+    ``locked`` means ``DOWNTIFY_COOKIES_FILE`` is set. ``replaceable`` means
+    the UI may still overwrite that path when it is writable. Delete stays
+    blocked while locked.
     """
     _require_admin(request)
     return _require_cookies_store().status()
@@ -5713,14 +5729,9 @@ async def upload_cookies_endpoint(request: Request) -> dict[str, Any]:
     """
     _require_admin(request)
     store = _require_cookies_store()
-    if store.is_locked():
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                'Cookies are configured through the DOWNTIFY_COOKIES_FILE '
-                'environment variable. Unset it to manage the file here.'
-            ),
-        )
+    forbidden = _cookies_write_forbidden(store)
+    if forbidden:
+        raise HTTPException(status_code=409, detail=forbidden)
     content = await request.body()
     if len(content) > MAX_COOKIES_BYTES:
         raise HTTPException(status_code=413, detail='File is too large')
@@ -5735,6 +5746,42 @@ async def upload_cookies_endpoint(request: Request) -> dict[str, Any]:
         ) from exc
     # Tell the settings page right away whether the new jar is signed in,
     # instead of waiting for the next keep-alive run.
+    asyncio.create_task(
+        asyncio.to_thread(cookie_refresh.refresh_cookies, store)
+    )
+    return {**store.status(), 'warnings': warnings}
+
+
+@router.post('/api/cookies/import-browser')
+async def import_cookies_browser_endpoint(request: Request) -> dict[str, Any]:
+    """Pull cookies from a browser profile on this host into the store."""
+
+    _require_admin(request)
+    store = _require_cookies_store()
+    forbidden = _cookies_write_forbidden(store)
+    if forbidden:
+        raise HTTPException(status_code=409, detail=forbidden)
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    browser = str((payload or {}).get('browser') or '').strip().lower()
+    if not browser:
+        raise HTTPException(
+            status_code=400, detail='Choose a browser to import from'
+        )
+    try:
+        content = await asyncio.to_thread(
+            import_cookies_from_browser, browser
+        )
+        warnings = await asyncio.to_thread(store.save, content)
+    except InvalidCookiesFile as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        logger.exception('Failed to store browser-imported cookies')
+        raise HTTPException(
+            status_code=500, detail=f'Could not save the file: {exc}'
+        ) from exc
     asyncio.create_task(
         asyncio.to_thread(cookie_refresh.refresh_cookies, store)
     )

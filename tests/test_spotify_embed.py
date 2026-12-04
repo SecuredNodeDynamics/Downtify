@@ -345,6 +345,105 @@ def test_album_ids_from_discography_reads_artist_root():
     assert _album_ids_from_discography(data) == ['liveNights', 'singleX']
 
 
+def test_album_ids_from_discography_excludes_appears_on_and_compilations():
+    data = {
+        'artistUnion': {
+            'discography': {
+                'albums': {
+                    'items': [{'uri': 'spotify:album:ownAlbum'}]
+                },
+                'singles': {
+                    'items': [{'uri': 'spotify:album:ownSingle'}]
+                },
+                'compilations': {
+                    'items': [{'uri': 'spotify:album:compAlbum'}]
+                },
+                'appearsOn': {
+                    'items': [{'uri': 'spotify:album:foreignAlbum'}]
+                },
+                'appears_on': {
+                    'items': [{'uri': 'spotify:album:foreignAlbum2'}]
+                },
+                'topTracks': {
+                    'items': [{'uri': 'spotify:album:topTracksAlbum'}]
+                },
+                'popularReleases': {
+                    'items': [{'uri': 'spotify:album:popularAlbum'}]
+                },
+            }
+        }
+    }
+    assert _album_ids_from_discography(data) == ['ownAlbum', 'ownSingle']
+
+
+def test_track_credits_artist_matches_normalized_name():
+    from downtify.spotify import _track_credits_artist
+
+    track = {
+        'artists': ['Chicago Symphony Orchestra', 'Mozart'],
+    }
+    assert _track_credits_artist(track, 'Chicago Symphony Orchestra')
+    assert not _track_credits_artist(track, 'Berlioz')
+
+
+def test_artist_tracks_from_payload_filters_uncredited_tracks(monkeypatch):
+    from downtify import spotify as spotify_mod
+
+    monkeypatch.setattr(
+        spotify_mod,
+        '_entity_from',
+        lambda payload: {'name': 'Monitored Artist'},
+    )
+    monkeypatch.setattr(
+        spotify_mod,
+        '_token_from_embed_payload',
+        lambda payload: 'token',
+    )
+    monkeypatch.setattr(
+        spotify_mod,
+        '_graphql_artist_discography',
+        lambda artist_id, token: {
+            'artist': {
+                'discography': {
+                    'albums': {
+                        'items': [{'uri': 'spotify:album:alb1'}]
+                    },
+                    'appearsOn': {
+                        'items': [{'uri': 'spotify:album:foreign'}]
+                    },
+                }
+            }
+        },
+    )
+
+    def fake_album_tracks(album_id: str):
+        if album_id == 'alb1':
+            return [
+                {
+                    'song_id': 'own1',
+                    'name': 'Own Song',
+                    'artists': ['Monitored Artist'],
+                },
+                {
+                    'song_id': 'guest1',
+                    'name': 'Guest Only',
+                    'artists': ['Other Person'],
+                },
+            ]
+        return [
+            {
+                'song_id': 'foreign1',
+                'name': 'Foreign',
+                'artists': ['Someone Else', 'Monitored Artist'],
+            }
+        ]
+
+    monkeypatch.setattr(spotify_mod, 'album_tracks_from_id', fake_album_tracks)
+
+    songs = spotify_mod._artist_tracks_from_payload('ar1', {})
+    assert [s['song_id'] for s in songs] == ['own1']
+
+
 def test_embed_image_url_reads_visual_identity_image(monkeypatch):
     monkeypatch.setattr(
         'downtify.spotify._fetch_embed_json',
