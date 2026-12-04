@@ -559,7 +559,10 @@ def list_library_files_fast(root: Path) -> list[dict[str, str]]:
             except ValueError:
                 continue
         next_cache[cache_key] = entry
-        items.append(dict(entry))
+        item = dict(entry)
+        # Health / library size use this; the stat above already paid for it.
+        item['size_bytes'] = int(stat.st_size)
+        items.append(item)
     _FAST_ENTRY_CACHE.clear()
     _FAST_ENTRY_CACHE.update(next_cache)
     # Optional album tag sampling (one file per album) for genre / featured

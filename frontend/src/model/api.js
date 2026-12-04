@@ -980,6 +980,27 @@ function getCapabilities() {
   return API.get('/api/capabilities')
 }
 
+function getCookiesStatus() {
+  return API.get('/api/cookies')
+}
+
+// The cookies.txt is sent as the raw request body rather than multipart
+// so we don't need FormData handling on either side.
+function uploadCookies(file) {
+  return API.post('/api/cookies', file, {
+    headers: { 'Content-Type': 'text/plain' },
+    transformRequest: [(data) => data],
+  })
+}
+
+function deleteCookies() {
+  return API.delete('/api/cookies')
+}
+
+function checkCookies() {
+  return API.post('/api/cookies/check')
+}
+
 function getSettings() {
   return API.get('/api/settings', { params: { client_id: sessionID } })
 }
@@ -1313,6 +1334,10 @@ export default {
   deleteHistoryItem,
   clearHistory,
   getCapabilities,
+  getCookiesStatus,
+  uploadCookies,
+  deleteCookies,
+  checkCookies,
   getSettings,
   setSettings,
   getJellyfinLibraries,

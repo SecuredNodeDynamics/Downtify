@@ -17,6 +17,7 @@ Downtify covers everything you need to build and maintain a local music library 
 | [File Organization](file-organization.md) | Flat layout or per-artist subfolders |
 | [Lyrics](lyrics.md) | Automatically download and embed lyrics (plain and time-synced) |
 | [Internationalization](internationalization.md) | English, Spanish and Brazilian Portuguese out of the box |
+| [YouTube Cookies](youtube-cookies.md) | Upload and keep-alive a cookies.txt so age-restricted tracks and bot checks keep working |
 
 ## Input types
 

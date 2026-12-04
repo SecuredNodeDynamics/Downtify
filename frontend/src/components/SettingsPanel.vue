@@ -597,6 +597,139 @@
           </div>
         </div>
 
+        <!-- YouTube cookies -->
+        <div>
+          <div class="flex items-start justify-between gap-3 mb-2">
+            <div class="min-w-0">
+              <label
+                class="block text-xs font-semibold uppercase tracking-wider text-base-content/50"
+              >
+                {{ t('settings.cookies') }}
+              </label>
+              <p class="mt-1 text-[11px] text-base-content/50 text-pretty">
+                {{ t('settings.cookiesHint') }}
+              </p>
+            </div>
+            <span
+              v-if="cookiesStatus.configured"
+              class="shrink-0 badge badge-sm badge-soft"
+            >
+              {{ t('settings.cookiesOn') }}
+            </span>
+          </div>
+
+          <div
+            v-if="cookiesStatus.locked"
+            class="rounded-xl border border-white/10 bg-base-100/85 px-3 py-2.5 text-sm"
+          >
+            <p>{{ t('settings.cookiesLocked') }}</p>
+            <p
+              v-if="cookiesStatus.path"
+              class="mt-1 truncate font-mono text-[11px] text-base-content/50"
+            >
+              {{ cookiesStatus.path }}
+            </p>
+            <p
+              v-if="!cookiesStatus.configured"
+              class="mt-1 text-[11px] text-error"
+            >
+              {{ t('settings.cookiesEnvMissing') }}
+            </p>
+          </div>
+
+          <div v-else class="flex flex-wrap items-center gap-2">
+            <input
+              ref="cookiesPicker"
+              type="file"
+              accept=".txt,text/plain"
+              class="hidden"
+              @change="onCookiesPick"
+            />
+            <button
+              type="button"
+              class="btn btn-sm h-9 rounded-full border-white/10 bg-base-100/85 hover:bg-base-100"
+              :disabled="cookiesBusy"
+              @click="cookiesPicker?.click()"
+            >
+              {{
+                cookiesStatus.configured
+                  ? t('settings.cookiesReplace')
+                  : t('settings.cookiesUpload')
+              }}
+            </button>
+            <button
+              v-if="cookiesStatus.configured"
+              type="button"
+              class="btn btn-sm h-9 rounded-full border-error/30 text-error hover:bg-error/10"
+              :disabled="cookiesBusy"
+              @click="onCookiesRemove"
+            >
+              {{ t('common.delete') }}
+            </button>
+            <span
+              v-if="cookiesStatus.configured && cookiesStatus.updated_at"
+              class="text-[11px] text-base-content/50"
+            >
+              {{
+                t('settings.cookiesUpdated', {
+                  when: cookiesRelativeTime(cookiesStatus.updated_at),
+                })
+              }}
+            </span>
+          </div>
+
+          <div
+            v-if="cookiesStatus.configured"
+            class="mt-2 flex flex-wrap items-center gap-2 text-sm"
+          >
+            <span
+              class="badge badge-sm"
+              :class="cookiesHealth.badgeClass"
+            >
+              {{ cookiesHealth.label }}
+            </span>
+            <span
+              v-if="cookiesHealth.detail"
+              class="text-[11px] text-base-content/50"
+            >
+              {{ cookiesHealth.detail }}
+            </span>
+            <button
+              type="button"
+              class="btn btn-ghost btn-xs"
+              :disabled="cookiesChecking"
+              @click="cookies.check()"
+            >
+              {{ t('settings.cookiesCheck') }}
+            </button>
+          </div>
+          <p
+            v-if="
+              cookiesStatus.configured &&
+              cookiesStatus.health?.state === 'signed_out'
+            "
+            class="mt-2 text-[11px] text-error text-pretty"
+          >
+            {{ t('settings.cookiesSignedOutHint') }}
+          </p>
+          <p
+            v-if="cookiesStatus.configured"
+            class="mt-1 text-[11px] text-base-content/40 text-pretty"
+          >
+            {{ t('settings.cookiesKeepAliveHint') }}
+          </p>
+          <p v-if="cookiesError" class="mt-2 text-[11px] text-error">
+            {{ cookiesError }}
+          </p>
+          <p
+            v-for="warning in cookiesWarnings"
+            :key="warning"
+            class="mt-1 text-[11px] text-warning text-pretty"
+          >
+            {{ warning }}
+          </p>
+        </div>
+
         <!-- Lyrics source -->
         <div>
           <label
@@ -1611,6 +1744,7 @@ import {
 import { useRoute } from 'vue-router'
 import { Icon } from '@iconify/vue'
 import { useSettingsManager } from '../model/settings'
+import { useCookiesManager } from '../model/cookies'
 import { useDownloadDestination } from '../model/downloadDestination'
 import {
   deviceMusicPath,
@@ -1653,6 +1787,15 @@ import ServerConnectionFields from './ServerConnectionFields.vue'
 const route = useRoute()
 
 const sm = useSettingsManager()
+const cookies = useCookiesManager()
+const {
+  status: cookiesStatus,
+  busy: cookiesBusy,
+  checking: cookiesChecking,
+  error: cookiesError,
+  warnings: cookiesWarnings,
+} = cookies
+const cookiesPicker = ref(null)
 const {
   destination,
   localFolderName,
@@ -1843,6 +1986,7 @@ onMounted(() => {
     layoutSettingsTabs()
     syncSettingsMobileAction()
   })
+  if (canUseAdminPages.value) cookies.refresh()
 })
 onBeforeUnmount(() => {
   document.removeEventListener('click', onTabMenuDocumentClick)
@@ -2432,6 +2576,75 @@ function providerLabel(provider) {
   if (provider === 'youtube-music') return 'YouTube Music'
   if (provider === 'youtube') return 'YouTube'
   return provider
+}
+
+function cookiesRelativeTime(iso) {
+  if (!iso) return ''
+  const ms = Date.parse(iso)
+  if (Number.isNaN(ms)) return ''
+  const mins = Math.max(0, Math.round((Date.now() - ms) / 60000))
+  if (mins < 1) return t('monitor.timeJustNow')
+  if (mins < 60) return t('monitor.timeMinAgo', { n: mins })
+  const hrs = Math.round(mins / 60)
+  if (hrs < 24) return t('monitor.timeHourAgo', { n: hrs })
+  return t('monitor.timeDayAgo', { n: Math.round(hrs / 24) })
+}
+
+const cookiesHealth = computed(() => {
+  const h = cookiesStatus.value?.health || {}
+  const checked = h.checked_at
+    ? t('settings.cookiesChecked', {
+        when: cookiesRelativeTime(h.checked_at),
+      })
+    : ''
+  const states = {
+    valid: {
+      badgeClass: 'badge-soft',
+      key: 'cookiesStateValid',
+    },
+    signed_out: {
+      badgeClass: 'bg-error/10 text-error',
+      key: 'cookiesStateSignedOut',
+    },
+    no_account: {
+      badgeClass: 'bg-base-200 text-base-content/70',
+      key: 'cookiesStateNoAccount',
+    },
+    error: {
+      badgeClass: 'bg-warning/10 text-warning',
+      key: 'cookiesStateError',
+    },
+  }
+  const s = states[h.state] || {
+    badgeClass: 'bg-base-200 text-base-content/70',
+    key: 'cookiesStateUnknown',
+  }
+  const parts = [checked]
+  if (h.state === 'error' && h.message) parts.push(h.message)
+  if (h.bot_check_at) {
+    parts.push(
+      t('settings.cookiesBotCheck', {
+        when: cookiesRelativeTime(h.bot_check_at),
+      })
+    )
+  }
+  return {
+    badgeClass: s.badgeClass,
+    label: t(`settings.${s.key}`),
+    detail: parts.filter(Boolean).join(' · '),
+  }
+})
+
+async function onCookiesPick(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+  await cookies.upload(file)
+}
+
+async function onCookiesRemove() {
+  if (!window.confirm(t('settings.cookiesDeleteTitle'))) return
+  await cookies.remove()
 }
 
 function logKindLabel(kind) {

@@ -857,6 +857,31 @@ export default {
     manualUpdateCommands: 'Run these commands on the Docker host:',
     viewRelease: 'View release',
     audioSource: 'Audio source',
+    cookies: 'YouTube cookies',
+    cookiesHint:
+      'Some tracks — especially explicit ones — only play for a signed-in adult account. Upload a cookies.txt exported from a browser logged into YouTube.',
+    cookiesOn: 'Configured',
+    cookiesUpload: 'Upload cookies.txt',
+    cookiesReplace: 'Replace',
+    cookiesUpdated: 'Updated {when}',
+    cookiesSaved: 'Cookies saved',
+    cookiesDeleteTitle: 'Delete the stored cookies.txt?',
+    cookiesLocked:
+      'Configured by the DOWNTIFY_COOKIES_FILE environment variable.',
+    cookiesEnvMissing:
+      'That path is missing inside the container — check the volume mount.',
+    cookiesCheck: 'Check now',
+    cookiesChecked: 'checked {when}',
+    cookiesStateValid: 'Signed in',
+    cookiesStateSignedOut: 'Signed out',
+    cookiesStateNoAccount: 'No account',
+    cookiesStateError: 'Check failed',
+    cookiesStateUnknown: 'Not checked yet',
+    cookiesBotCheck: 'bot check {when}',
+    cookiesSignedOutHint:
+      'YouTube no longer accepts these cookies. Sign in to YouTube in a private window, export a new cookies.txt, close the window, and upload the file here.',
+    cookiesKeepAliveHint:
+      'Downtify refreshes the session every few minutes and after each download so the file does not go stale on its own.',
     lyricsSource: 'Lyrics source',
     lyricsHint: 'only lrclib is active',
     downloadLyrics: 'Download lyrics',

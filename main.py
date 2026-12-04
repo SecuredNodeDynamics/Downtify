@@ -29,7 +29,9 @@ from starlette.middleware.gzip import GZipMiddleware
 from uvicorn import Config, Server
 
 from downtify import __version__, api, cover_art, desktop, library_index
-from downtify.downloader import Downloader
+from downtify.cookie_refresh import bind_store, cookie_refresh_loop
+from downtify.cookies import CookiesStore
+from downtify.downloader import Downloader, set_cookies_store
 from downtify.history import DownloadHistoryDB
 from downtify.monitor import PlaylistMonitorDB, monitor_loop
 from downtify.versioning import read_runtime_version, runtime_version_path
@@ -194,6 +196,10 @@ def build_app() -> FastAPI:
             api.state.settings.get('duplicate_match_mode')
         )
     )
+    cookies_store = CookiesStore(DATABASE_DIR / 'cookies.txt')
+    api.state.cookies_store = cookies_store
+    set_cookies_store(cookies_store)
+    bind_store(cookies_store)
     api.state.downloader = Downloader(
         active_download_dir,
         audio_format=api.state.settings['format'],
@@ -221,6 +227,7 @@ def build_app() -> FastAPI:
         discogs_token=str(api.state.settings.get('discogs_token') or ''),
         duplicate_match_mode=api.state.settings.get('duplicate_match_mode'),
         identity_db=api.state.identity_db,
+        cookies_store=cookies_store,
     )
     api.state.auth_db = api.AuthDB(DATABASE_DIR / 'downtify_auth.db')
     app.include_router(api.router)
@@ -252,6 +259,8 @@ def build_app() -> FastAPI:
                 history_changed=api._broadcast_history_changed,
             )
         )
+        if api.state.cookies_store is not None:
+            asyncio.create_task(cookie_refresh_loop(api.state.cookies_store))
 
         async def _delayed_startup_task(
             delay: float, task: Callable[[], Any]

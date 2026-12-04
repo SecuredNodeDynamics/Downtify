@@ -361,6 +361,44 @@ def test_download_summary_from_library_cache_includes_size(tmp_path):
     assert summary['size_bytes'] == len(payload)
 
 
+def test_health_library_size_from_warm_cache_without_walk(tmp_path, monkeypatch):
+    """Health (allow_walk=False) must still report size from the warm cache."""
+    media = tmp_path / 'media'
+    media.mkdir()
+    audio = b'cached-library-bytes'
+    (media / 'track.mp3').write_bytes(audio)
+
+    old_settings = api.state.settings
+    old_cache = api.state.library_files_cache
+    try:
+        api.state.settings = {}
+        api.state.library_files_cache = {
+            'root': str(media.resolve()),
+            'items': [
+                {
+                    'file': 'track.mp3',
+                    'title': 'Track',
+                    'size_bytes': len(audio),
+                }
+            ],
+            'size_bytes': len(audio),
+            'built_at': 0.0,
+            'building': False,
+        }
+
+        def fail_if_walked(*_args, **_kwargs):
+            raise AssertionError('health must not recursively walk the library')
+
+        monkeypatch.setattr(api, '_directory_summary', fail_if_walked)
+        summary = _download_directory_summary(media, allow_walk=False)
+    finally:
+        api.state.settings = old_settings
+        api.state.library_files_cache = old_cache
+
+    assert summary['audio_count'] == 1
+    assert summary['size_bytes'] == len(audio)
+
+
 def test_health_summary_never_walks_a_cold_library(tmp_path, monkeypatch):
     media = tmp_path / 'media'
     media.mkdir()

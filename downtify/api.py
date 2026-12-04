@@ -12,6 +12,7 @@ working without changes:
 * ``POST /api/playlist/m3u``
 * ``GET  /api/settings``
 * ``POST /api/settings/update``
+* ``GET  /api/cookies`` / ``POST`` / ``DELETE`` / ``POST /api/cookies/check``
 * ``WS   /api/ws``
 * ``GET  /api/check_update``
 * ``POST /api/update``
@@ -57,6 +58,7 @@ from . import (
     artist_image_options,
     artist_image_sources,
     audio_caps,
+    cookie_refresh,
     m3u,
     metadata_repair,
     providers,
@@ -68,6 +70,11 @@ from .auth import (
     is_admin_api_path,
     is_public_api_path,
     token_from_request,
+)
+from .cookies import (
+    MAX_COOKIES_BYTES,
+    CookiesStore,
+    InvalidCookiesFile,
 )
 from .cover_art import clear_cover_cache, cover_response_for_file
 from .cover_art import resize_image_bytes as cover_art_resize
@@ -435,6 +442,7 @@ class AppState:
     auth_db: Optional[AuthDB] = None
     history_db: Optional[DownloadHistoryDB] = None
     identity_db: Optional[LibraryIdentityDB] = None
+    cookies_store: Optional[CookiesStore] = None
     history_reconcile_at: float = 0.0
     download_jobs: dict[str, dict[str, Any]] = {}
     active_download_keys: set[str] = set()
@@ -524,6 +532,7 @@ class AppState:
     library_files_cache: dict[str, Any] = {
         'root': '',
         'items': [],
+        'size_bytes': 0,
         'built_at': 0.0,
         'building': False,
     }
@@ -1053,12 +1062,22 @@ def _download_directory_summary(
         files_cache.get('root') == root_key
         and files_cache.get('items') is not None
     ):
+        # Size comes from the warm library cache (per-item size_bytes or a
+        # precomputed total). Health passes allow_walk=False so we never fall
+        # back to an expensive recursive walk here.
         summary = _directory_summary_from_library_items(
             storage_dir,
             list(files_cache['items']),
             external_path=external_path,
-            include_size=allow_walk,
+            include_size=True,
+            allow_walk=allow_walk,
         )
+        cached_size = files_cache.get('size_bytes')
+        if cached_size is not None:
+            try:
+                summary['size_bytes'] = max(0, int(cached_size))
+            except (TypeError, ValueError):
+                pass
     else:
         # Health must stay responsive even when a mounted library is slow or
         # unavailable.  A full recursive walk belongs to an explicit library
@@ -1071,6 +1090,7 @@ def _download_directory_summary(
                 [],
                 external_path=external_path,
                 include_size=False,
+                allow_walk=False,
             )
         )
     summary['container_path'] = str(download_dir)
@@ -1107,6 +1127,7 @@ def _directory_summary_from_library_items(
     external_path: Optional[str] = None,
     *,
     include_size: bool = True,
+    allow_walk: bool = True,
 ) -> dict[str, Any]:
     exists = path.exists()
     try:
@@ -1128,7 +1149,13 @@ def _directory_summary_from_library_items(
         }
     audio_count = len(items)
     size_bytes = _library_items_size_bytes(path, items) if include_size else 0
-    if include_size and size_bytes <= 0 and audio_count > 0 and exists:
+    if (
+        include_size
+        and allow_walk
+        and size_bytes <= 0
+        and audio_count > 0
+        and exists
+    ):
         walked = _directory_summary(path, external_path=external_path)
         size_bytes = int(walked.get('size_bytes') or 0)
     return {
@@ -1675,6 +1702,43 @@ def _docker_container_spec(docker: str, container: str) -> dict[str, Any]:
     return spec
 
 
+def _docker_bind_destination(bind: str) -> str:
+    """Return the container path from a ``host:container[:mode]`` bind."""
+
+    text = str(bind or '')
+    # Windows drive binds look like C:\path:/container — keep last two parts.
+    parts = text.rsplit(':', 2)
+    if len(parts) >= 2 and parts[-1] in {'ro', 'rw', 'z', 'Z'}:
+        return parts[-2]
+    if len(parts) >= 2:
+        return parts[-1]
+    return ''
+
+
+def _docker_mount_flags(mount: dict[str, Any]) -> list[str]:
+    """Build ``docker create --mount`` flags for compose-style Mounts.
+
+    Compose long-syntax binds (e.g. host Music -> ``/Music``) often appear only
+    under ``HostConfig.Mounts``, not ``HostConfig.Binds``. Recreating from Binds
+    alone drops those volumes and empties the library after self-update.
+    """
+
+    mount_type = str(mount.get('Type') or '').strip().lower()
+    target = str(mount.get('Target') or mount.get('Destination') or '').strip()
+    source = str(mount.get('Source') or '').strip()
+    if not mount_type or not target or not source:
+        return []
+
+    parts = [f'type={mount_type}', f'source={source}', f'target={target}']
+    if mount.get('ReadOnly') is True:
+        parts.append('readonly')
+    bind_options = mount.get('BindOptions') or {}
+    propagation = str(bind_options.get('Propagation') or '').strip()
+    if propagation:
+        parts.append(f'bind-propagation={propagation}')
+    return ['--mount', ','.join(parts)]
+
+
 def _docker_build_create_command(
     docker: str,
     spec: dict[str, Any],
@@ -1692,8 +1756,34 @@ def _docker_build_create_command(
     if restart_name and restart_name != 'no':
         command.extend(['--restart', restart_name])
 
+    covered_targets: set[str] = set()
     for bind in host_config.get('Binds') or []:
         command.extend(['-v', str(bind)])
+        destination = _docker_bind_destination(str(bind))
+        if destination:
+            covered_targets.add(destination)
+
+    # Prefer HostConfig.Mounts (create-time), then inspect Mounts (runtime).
+    mounts = list(host_config.get('Mounts') or [])
+    if not mounts:
+        mounts = [
+            mount
+            for mount in (spec.get('Mounts') or [])
+            if isinstance(mount, dict)
+        ]
+    for mount in mounts:
+        if not isinstance(mount, dict):
+            continue
+        target = str(
+            mount.get('Target') or mount.get('Destination') or ''
+        ).strip()
+        if not target or target in covered_targets:
+            continue
+        flags = _docker_mount_flags(mount)
+        if not flags:
+            continue
+        command.extend(flags)
+        covered_targets.add(target)
 
     for container_port, bindings in (
         host_config.get('PortBindings') or {}
@@ -2532,6 +2622,7 @@ def get_library_files(
     state.library_files_cache = {
         'root': root_key,
         'items': items,
+        'size_bytes': _library_items_size_bytes(download_dir, items),
         'built_at': time.monotonic(),
         'building': bool(cache.get('building')),
     }
@@ -2869,6 +2960,7 @@ def invalidate_library_files_cache() -> None:
     state.library_files_cache = {
         'root': '',
         'items': [],
+        'size_bytes': 0,
         'built_at': 0.0,
         'building': False,
     }
@@ -2936,9 +3028,11 @@ async def _refresh_library_files_cache() -> None:
         # mutagen pass over a large NFS music tree saturates IO and makes the
         # UI look frozen even when the walk runs off-thread.
         items = await asyncio.to_thread(list_library_files_fast, download_dir)
+        size_bytes = _library_items_size_bytes(download_dir, items)
         state.library_files_cache = {
             'root': root_key,
             'items': items,
+            'size_bytes': size_bytes,
             'built_at': time.monotonic(),
             'building': False,
         }
@@ -2946,6 +3040,12 @@ async def _refresh_library_files_cache() -> None:
             'root': root_key,
             'stats': _library_stats_for_items(items),
             'built_at': time.monotonic(),
+        }
+        # Library size on Health comes from this cache; drop the stale payload.
+        state.health_cache = {
+            'payload': None,
+            'built_at': 0.0,
+            'key': None,
         }
         await asyncio.to_thread(
             _persist_library_files_index, root_key, items
@@ -3001,6 +3101,7 @@ async def warm_library_files_cache() -> None:
         state.library_files_cache = {
             'root': root_key,
             'items': persisted,
+            'size_bytes': _library_items_size_bytes(download_dir, persisted),
             'built_at': time.monotonic(),
             'building': True,
         }
@@ -5581,6 +5682,95 @@ async def write_playlist_m3u_endpoint(request: Request) -> dict[str, Any]:
             status_code=400, detail='No tracks resolved to a file on disk'
         )
     return {'path': str(target), 'count': kept}
+
+
+def _require_cookies_store() -> CookiesStore:
+    if state.cookies_store is None:
+        raise HTTPException(
+            status_code=503, detail='Cookie storage is not ready yet'
+        )
+    return state.cookies_store
+
+
+@router.get('/api/cookies')
+def get_cookies_endpoint(request: Request) -> dict[str, Any]:
+    """Current cookie configuration, for the settings UI.
+
+    ``locked`` means ``DOWNTIFY_COOKIES_FILE`` is set: that deployment
+    manages its own cookie file, so uploads and deletions are refused.
+    """
+    _require_admin(request)
+    return _require_cookies_store().status()
+
+
+@router.post('/api/cookies')
+async def upload_cookies_endpoint(request: Request) -> dict[str, Any]:
+    """Store an uploaded Netscape ``cookies.txt``, replacing any previous one.
+
+    The body is the raw file rather than a multipart form so Downtify
+    doesn't need ``python-multipart`` just for this — a cookies.txt is
+    plain text and never large.
+    """
+    _require_admin(request)
+    store = _require_cookies_store()
+    if store.is_locked():
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                'Cookies are configured through the DOWNTIFY_COOKIES_FILE '
+                'environment variable. Unset it to manage the file here.'
+            ),
+        )
+    content = await request.body()
+    if len(content) > MAX_COOKIES_BYTES:
+        raise HTTPException(status_code=413, detail='File is too large')
+    try:
+        warnings = await asyncio.to_thread(store.save, content)
+    except InvalidCookiesFile as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except OSError as exc:
+        logger.exception('Failed to store uploaded cookies file')
+        raise HTTPException(
+            status_code=500, detail=f'Could not save the file: {exc}'
+        ) from exc
+    # Tell the settings page right away whether the new jar is signed in,
+    # instead of waiting for the next keep-alive run.
+    asyncio.create_task(
+        asyncio.to_thread(cookie_refresh.refresh_cookies, store)
+    )
+    return {**store.status(), 'warnings': warnings}
+
+
+@router.post('/api/cookies/check')
+async def check_cookies_endpoint(request: Request) -> dict[str, Any]:
+    """Run the cookie keep-alive now and report whether YouTube still
+    sees a signed-in account (``health`` in the answer)."""
+    _require_admin(request)
+    store = _require_cookies_store()
+    await asyncio.to_thread(cookie_refresh.refresh_cookies, store)
+    return store.status()
+
+
+@router.delete('/api/cookies')
+async def delete_cookies_endpoint(request: Request) -> dict[str, Any]:
+    _require_admin(request)
+    store = _require_cookies_store()
+    if store.is_locked():
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                'Cookies are configured through the DOWNTIFY_COOKIES_FILE '
+                'environment variable. Unset it to manage the file here.'
+            ),
+        )
+    try:
+        deleted = await asyncio.to_thread(store.delete)
+    except OSError as exc:
+        logger.exception('Failed to delete stored cookies file')
+        raise HTTPException(
+            status_code=500, detail=f'Could not delete the file: {exc}'
+        ) from exc
+    return {**store.status(), 'deleted': deleted}
 
 
 @router.get('/api/settings')

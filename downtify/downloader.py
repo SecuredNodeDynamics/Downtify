@@ -33,13 +33,14 @@ from mutagen.mp4 import MP4, MP4Cover
 from mutagen.oggopus import OggOpus
 from mutagen.oggvorbis import OggVorbis
 
-from . import lyrics as lyrics_mod
+from . import cookie_refresh, lyrics as lyrics_mod
 from .artist_art import (
     artist_or_fallback_image,
     resolve_artist_mbid,
     save_artist_images_for_track,
 )
 from .audio_caps import ffmpeg_available as _ffmpeg_available
+from .cookies import CookiesStore, private_cookiefile
 from .genres import canonical_genre
 from .jellyfin_meta import format_for_jellyfin
 from .m3u import sanitize_playlist_name
@@ -48,6 +49,28 @@ from .providers import enrich_from_match, find_match, find_match_for_video
 
 if TYPE_CHECKING:
     import yt_dlp as yt_dlp_module
+
+#: Process-wide store used by module-level yt-dlp helpers (preview, etc.).
+_cookies_store: Optional[CookiesStore] = None
+
+
+def set_cookies_store(store: Optional[CookiesStore]) -> None:
+    """Bind the shared cookie jar used by ``_base_ytdlp_opts``."""
+
+    global _cookies_store
+    _cookies_store = store
+
+
+def _resolve_cookies_file(
+    cookies_store: Optional[CookiesStore] = None,
+) -> str:
+    """Path yt-dlp should use, or ``''`` when none is configured."""
+
+    store = cookies_store if cookies_store is not None else _cookies_store
+    if store is not None:
+        active = store.active_path()
+        return str(active) if active is not None else ''
+    return os.getenv('DOWNTIFY_COOKIES_FILE', '').strip()
 
 
 def _yt_dlp() -> 'yt_dlp_module':
@@ -182,11 +205,13 @@ class _YtdlpLogger:
 
     @staticmethod
     def warning(msg: str) -> None:
+        cookie_refresh.note_ytdlp_message(msg)
         if not any(frag in msg for frag in _SUPPRESSED_YT_WARNING_FRAGMENTS):
             logger.warning('yt-dlp: {}', msg)
 
     @staticmethod
     def error(msg: str) -> None:
+        cookie_refresh.note_ytdlp_message(msg)
         logger.error('yt-dlp: {}', msg)
 
 
@@ -256,7 +281,7 @@ def _base_ytdlp_opts() -> dict[str, Any]:
     }:
         ydl_opts['source_address'] = '0.0.0.0'
 
-    cookies_file = os.getenv('DOWNTIFY_COOKIES_FILE', '').strip()
+    cookies_file = _resolve_cookies_file()
     if cookies_file:
         ydl_opts['cookiefile'] = cookies_file
 
@@ -361,7 +386,10 @@ def preview_audio_for_song(song: dict[str, Any]) -> dict[str, Any]:
     ydl_opts['skip_download'] = True
 
     url = f'https://music.youtube.com/watch?v={video_id}'
-    with _yt_dlp().YoutubeDL(cast(Any, ydl_opts)) as ydl:
+    with (
+        private_cookiefile(ydl_opts),
+        _yt_dlp().YoutubeDL(cast(Any, ydl_opts)) as ydl,
+    ):
         info = ydl.extract_info(url, download=False)
 
     audio_url = _best_audio_url(cast(dict[str, Any], info or {}))
@@ -411,6 +439,7 @@ class Downloader:
         discogs_token: str = '',
         duplicate_match_mode: str = DUPLICATE_MATCH_ALBUM,
         identity_db: Any = None,
+        cookies_store: Optional[CookiesStore] = None,
     ):
         self.download_dir = Path(download_dir)
         self.download_dir.mkdir(parents=True, exist_ok=True)
@@ -427,6 +456,7 @@ class Downloader:
         self.duplicate_match_mode = normalize_duplicate_match_mode(
             duplicate_match_mode
         )
+        self.cookies_store = cookies_store
         self.identity_db = identity_db
 
     @staticmethod
@@ -648,6 +678,9 @@ class Downloader:
             target = target / part
         return target, f"{'/'.join(parts)}/"
 
+    def _resolve_cookies_file(self) -> str:
+        return _resolve_cookies_file(self.cookies_store)
+
     def _extract_opts(
         self,
         out_template: str,
@@ -655,6 +688,12 @@ class Downloader:
         audio_format: str,
     ) -> dict[str, Any]:
         ydl_opts = _base_ytdlp_opts()
+        cookies_file = self._resolve_cookies_file()
+        if cookies_file:
+            ydl_opts['cookiefile'] = cookies_file
+        elif 'cookiefile' in ydl_opts and self.cookies_store is not None:
+            # Instance store says none; don't keep a stale module env path.
+            ydl_opts.pop('cookiefile', None)
         ydl_opts.update({
             'outtmpl': out_template,
             'overwrites': True,
@@ -704,6 +743,11 @@ class Downloader:
         """
 
         ydl_opts = _base_ytdlp_opts()
+        cookies_file = self._resolve_cookies_file()
+        if cookies_file:
+            ydl_opts['cookiefile'] = cookies_file
+        elif self.cookies_store is not None:
+            ydl_opts.pop('cookiefile', None)
         ydl_opts.update({
             'outtmpl': out_template,
             'overwrites': True,
@@ -711,7 +755,10 @@ class Downloader:
             'format': _NATIVE_AUDIO_FORMAT,
             'postprocessors': [],
         })
-        with _yt_dlp().YoutubeDL(cast(Any, ydl_opts)) as ydl:
+        with (
+            private_cookiefile(ydl_opts),
+            _yt_dlp().YoutubeDL(cast(Any, ydl_opts)) as ydl,
+        ):
             ydl.download([url])
 
         chosen: Optional[Path] = None
@@ -761,9 +808,11 @@ class Downloader:
 
         primary = (self.audio_format or 'mp3').lower()
         try:
-            with _yt_dlp().YoutubeDL(
-                cast(Any, self._extract_opts(out_template, hook, primary))
-            ) as ydl:
+            ydl_opts = self._extract_opts(out_template, hook, primary)
+            with (
+                private_cookiefile(ydl_opts),
+                _yt_dlp().YoutubeDL(cast(Any, ydl_opts)) as ydl,
+            ):
                 ydl.download([url])
         except Exception as exc:
             if primary == _FALLBACK_AUDIO_FORMAT:
@@ -777,14 +826,13 @@ class Downloader:
             self._cleanup_leftovers(
                 target_dir, basename, keep=target_dir / basename
             )
-            with _yt_dlp().YoutubeDL(
-                cast(
-                    Any,
-                    self._extract_opts(
-                        out_template, hook, _FALLBACK_AUDIO_FORMAT
-                    ),
-                )
-            ) as ydl:
+            fallback_opts = self._extract_opts(
+                out_template, hook, _FALLBACK_AUDIO_FORMAT
+            )
+            with (
+                private_cookiefile(fallback_opts),
+                _yt_dlp().YoutubeDL(cast(Any, fallback_opts)) as ydl,
+            ):
                 ydl.download([url])
 
         for ext in (primary, _FALLBACK_AUDIO_FORMAT):

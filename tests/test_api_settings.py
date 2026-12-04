@@ -14,6 +14,7 @@ from downtify.api import (
     DEFAULT_SETTINGS,
     _apply_download_dir_from_settings,
     _clean_version,
+    _docker_build_create_command,
     _download_playlist_subdir,
     _effective_download_dir,
     _effective_lyrics_providers,
@@ -646,6 +647,67 @@ def test_docker_self_update_rejects_version_pinned_container_without_target(
     assert 'pinned to' in result['message']
     assert (
         'docker compose up -d --force-recreate downtify' in result['commands']
+    )
+
+
+def test_docker_build_create_command_preserves_compose_mounts():
+    spec = {
+        'HostConfig': {
+            'Binds': [
+                '/opt/downtify/docker/data:/data:rw',
+                '/opt/downtify/cookies.txt:/cookies.txt:rw',
+            ],
+            'Mounts': [
+                {
+                    'Type': 'bind',
+                    'Source': '/srv/media/Music',
+                    'Target': '/Music',
+                    'BindOptions': {},
+                },
+                {
+                    'Type': 'volume',
+                    'Source': 'downtify_downloads',
+                    'Target': '/downloads',
+                },
+            ],
+            'PortBindings': {
+                '30321/tcp': [{'HostIp': '', 'HostPort': '8000'}]
+            },
+            'RestartPolicy': {'Name': 'unless-stopped'},
+            'NetworkMode': 'bridge',
+        },
+        'Config': {
+            'Env': ['DOWNTIFY_MEDIA_SAVE_LOCATION=/Music'],
+            'Labels': {},
+        },
+    }
+
+    command = _docker_build_create_command(
+        'docker',
+        spec,
+        name='downtify-update',
+        image='ghcr.io/securednodedynamics/downtify:2.12.27',
+    )
+
+    assert '-v' in command
+    assert '/opt/downtify/docker/data:/data:rw' in command
+    assert '--mount' in command
+    mounts = [
+        command[index + 1]
+        for index, part in enumerate(command)
+        if part == '--mount'
+    ]
+    assert any(
+        'type=bind' in mount
+        and 'source=/srv/media/Music' in mount
+        and 'target=/Music' in mount
+        for mount in mounts
+    )
+    assert any(
+        'type=volume' in mount
+        and 'source=downtify_downloads' in mount
+        and 'target=/downloads' in mount
+        for mount in mounts
     )
 
 
