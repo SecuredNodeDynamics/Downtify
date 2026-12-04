@@ -1,6 +1,6 @@
 #!make
 
-DOWNTIFY_VERSION := 2.12.37
+DOWNTIFY_VERSION := 2.12.38
 TARGET := ghcr.io/securednodedynamics/downtify
 
 all: build latest
