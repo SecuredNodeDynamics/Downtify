@@ -5,15 +5,10 @@
     <string name="package_name">com.securednodedynamics.downtify</string>
     <string name="custom_url_scheme">com.securednodedynamics.downtify</string>
     <string name="widget_name">Downtify</string>
-    <string name="widget_description">Now playing, download queue, and quick links to Search, Library, Downloads, and Monitor.</string>
+    <string name="widget_description">Media controller with album art, title, and play controls.</string>
     <string name="widget_nothing_playing">Nothing playing</string>
-    <string name="widget_status_idle">Open Downtify to sync status</string>
     <string name="widget_cover_desc">Album cover</string>
     <string name="widget_play">Play or pause</string>
     <string name="widget_next">Next track</string>
     <string name="widget_prev">Previous track</string>
-    <string name="widget_search">Search</string>
-    <string name="widget_library">Library</string>
-    <string name="widget_downloads">Queue</string>
-    <string name="widget_monitor">Monitor</string>
 </resources>

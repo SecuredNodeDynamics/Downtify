@@ -1,14 +1,11 @@
 import { Capacitor, registerPlugin } from '@capacitor/core'
 import { watch } from 'vue'
 
-import { authStatus } from './authSession.js'
-import { useProgressTracker } from './download.js'
+import { authHeaders } from './authSession.js'
 import { usePlayer } from './player.js'
 import router from '../router'
-import { needsServerConnection } from './serverConnection.js'
 
 const WidgetBridge = registerPlugin('WidgetBridge')
-const progressTracker = useProgressTracker()
 
 const ROUTE_NAMES = {
   home: 'Home',
@@ -26,6 +23,9 @@ const ROUTE_NAMES = {
 
 let started = false
 let pushTimer = 0
+let lastCoverKey = ''
+let lastCoverBase64 = ''
+let coverFetchSeq = 0
 
 function isNativeWidgetHost() {
   try {
@@ -38,47 +38,114 @@ function isNativeWidgetHost() {
   }
 }
 
-function queueSummary() {
-  const items = Array.isArray(progressTracker.downloadQueue.value)
-    ? progressTracker.downloadQueue.value
-    : []
-  const active = items.filter(
-    (item) => item && !item.isDownloaded?.() && !item.isErrored?.()
-  )
-  const downloading = active.find((item) => item.isDownloading?.())
-  let label = ''
-  if (downloading) {
-    const pct = Math.round(Number(downloading.progress) || 0)
-    const title = downloading.song?.name || downloading.song?.title || ''
-    label = pct > 0 ? `${pct}% ${title}`.trim() : String(title || 'Downloading')
+function trackTitle(track) {
+  return String(track?.name || track?.title || '').trim()
+}
+
+function trackArtist(track) {
+  if (!track) return ''
+  if (track.artist) return String(track.artist).trim()
+  if (Array.isArray(track.artists)) {
+    return track.artists
+      .map((item) => String(item || '').trim())
+      .filter(Boolean)
+      .join(', ')
   }
-  return { count: active.length, label }
+  return ''
+}
+
+function trackCoverUrl(track) {
+  const cover = String(
+    track?.cover ||
+      track?.cover_url ||
+      track?.coverUrl ||
+      track?.album_cover ||
+      track?.image_url ||
+      ''
+  ).trim()
+  if (!cover || cover.startsWith('blob:')) return ''
+  return cover
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result || ''))
+    reader.onerror = () => reject(reader.error || new Error('read failed'))
+    reader.readAsDataURL(blob)
+  })
+}
+
+async function resizeCoverDataUrl(dataUrl, size = 256) {
+  if (typeof document === 'undefined') return dataUrl
+  try {
+    const img = new Image()
+    img.decoding = 'async'
+    const loaded = new Promise((resolve, reject) => {
+      img.onload = () => resolve()
+      img.onerror = () => reject(new Error('image load failed'))
+    })
+    img.src = dataUrl
+    await loaded
+    const canvas = document.createElement('canvas')
+    canvas.width = size
+    canvas.height = size
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return dataUrl
+    const scale = Math.max(size / img.width, size / img.height)
+    const w = img.width * scale
+    const h = img.height * scale
+    ctx.drawImage(img, (size - w) / 2, (size - h) / 2, w, h)
+    return canvas.toDataURL('image/jpeg', 0.85)
+  } catch {
+    return dataUrl
+  }
+}
+
+async function resolveCoverBase64(coverUrl) {
+  if (!coverUrl) {
+    lastCoverKey = ''
+    lastCoverBase64 = ''
+    return ''
+  }
+  if (coverUrl === lastCoverKey && lastCoverBase64) {
+    return lastCoverBase64
+  }
+
+  const seq = ++coverFetchSeq
+  try {
+    const res = await fetch(coverUrl, {
+      headers: { ...authHeaders() },
+      credentials: 'include',
+    })
+    if (!res.ok) return ''
+    const blob = await res.blob()
+    if (seq !== coverFetchSeq) return lastCoverBase64
+    const dataUrl = await blobToDataUrl(blob)
+    const resized = await resizeCoverDataUrl(dataUrl)
+    if (seq !== coverFetchSeq) return lastCoverBase64
+    lastCoverKey = coverUrl
+    lastCoverBase64 = resized
+    return resized
+  } catch {
+    return ''
+  }
 }
 
 async function pushSnapshot() {
   if (!isNativeWidgetHost()) return
   const player = usePlayer()
   const track = player.currentTrack.value
-  const { count, label } = queueSummary()
-  const cover =
-    track?.cover_url ||
-    track?.coverUrl ||
-    track?.album_cover ||
-    track?.image_url ||
-    ''
+  const coverUrl = trackCoverUrl(track)
+  const coverBase64 = track ? await resolveCoverBase64(coverUrl) : ''
   try {
     await WidgetBridge.updateSnapshot({
-      title: track?.name || track?.title || '',
-      artist:
-        track?.artist ||
-        (Array.isArray(track?.artists) ? track.artists.join(', ') : '') ||
-        '',
+      title: trackTitle(track),
+      artist: trackArtist(track),
       playing: Boolean(player.isPlaying.value),
       hasTrack: Boolean(track),
-      queueCount: count,
-      queueLabel: label,
-      serverOk: !needsServerConnection(),
-      coverUrl: String(cover || ''),
+      coverUrl,
+      coverBase64,
     })
   } catch {
     // Widget plugin unavailable in web / premature bridge.
@@ -138,13 +205,7 @@ export function startWidgetBridge() {
 
   const player = usePlayer()
   watch(
-    [
-      () => player.currentTrack.value,
-      () => player.isPlaying.value,
-      progressTracker.downloadQueue,
-      progressTracker.activeDownloadCount,
-      () => authStatus.value.user,
-    ],
+    [() => player.currentTrack.value, () => player.isPlaying.value],
     () => schedulePush(),
     { deep: true }
   )

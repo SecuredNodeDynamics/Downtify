@@ -4,8 +4,11 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import java.io.File;
+import java.io.FileOutputStream;
+import android.util.Base64;
 
-/** Shared state between the Capacitor WebView and the home-screen widget. */
+/** Shared state between the Capacitor WebView and the media widget. */
 public final class WidgetSnapshot {
 
     public static final String PREFS = "downtify_widget";
@@ -19,6 +22,7 @@ public final class WidgetSnapshot {
     public static final String ACTION_OPEN = ACTION_PREFIX + "OPEN";
 
     public static final String EXTRA_ROUTE = "route";
+    public static final String COVER_FILE = "widget_cover.jpg";
 
     private WidgetSnapshot() {}
 
@@ -29,29 +33,77 @@ public final class WidgetSnapshot {
             .getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
+    @NonNull
+    public static File coverFile(@NonNull Context context) {
+        return new File(context.getApplicationContext().getCacheDir(), COVER_FILE);
+    }
+
     public static void putSnapshot(
         @NonNull Context context,
         @Nullable String title,
         @Nullable String artist,
         boolean playing,
         boolean hasTrack,
-        int queueCount,
-        @Nullable String queueLabel,
-        boolean serverOk,
-        @Nullable String coverUrl
+        @Nullable String coverUrl,
+        @Nullable String coverBase64
     ) {
-        prefs(context)
+        Context app = context.getApplicationContext();
+        File existing = coverFile(app);
+        String nextCoverUrl = coverUrl == null ? "" : coverUrl;
+        String previousCoverUrl = prefs(app).getString("cover_url", "");
+        if (previousCoverUrl == null) previousCoverUrl = "";
+        boolean hasCoverFile = false;
+
+        if (!hasTrack) {
+            if (existing.isFile()) {
+                // noinspection ResultOfMethodCallIgnored
+                existing.delete();
+            }
+            nextCoverUrl = "";
+        } else if (coverBase64 != null && !coverBase64.isEmpty()) {
+            hasCoverFile = writeCoverBase64(app, coverBase64);
+        } else if (!nextCoverUrl.equals(previousCoverUrl)) {
+            // Track/cover changed but bytes are not ready yet — drop stale art.
+            if (existing.isFile()) {
+                // noinspection ResultOfMethodCallIgnored
+                existing.delete();
+            }
+        } else {
+            hasCoverFile = existing.isFile() && existing.length() > 0;
+        }
+
+        prefs(app)
             .edit()
             .putString("title", title == null ? "" : title)
             .putString("artist", artist == null ? "" : artist)
             .putBoolean("playing", playing)
             .putBoolean("has_track", hasTrack)
-            .putInt("queue_count", Math.max(0, queueCount))
-            .putString("queue_label", queueLabel == null ? "" : queueLabel)
-            .putBoolean("server_ok", serverOk)
-            .putString("cover_url", coverUrl == null ? "" : coverUrl)
+            .putString("cover_url", nextCoverUrl)
+            .putBoolean("has_cover_file", hasCoverFile)
             .putLong("updated_at", System.currentTimeMillis())
             .apply();
+    }
+
+    private static boolean writeCoverBase64(
+        @NonNull Context context,
+        @NonNull String coverBase64
+    ) {
+        try {
+            String raw = coverBase64.trim();
+            int comma = raw.indexOf(',');
+            if (raw.startsWith("data:") && comma > 0) {
+                raw = raw.substring(comma + 1);
+            }
+            byte[] bytes = Base64.decode(raw, Base64.DEFAULT);
+            if (bytes == null || bytes.length == 0) return false;
+            File out = coverFile(context);
+            try (FileOutputStream fos = new FileOutputStream(out)) {
+                fos.write(bytes);
+            }
+            return out.isFile() && out.length() > 0;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     public static void setPendingAction(

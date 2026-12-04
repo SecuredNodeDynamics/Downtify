@@ -12,6 +12,7 @@ import android.graphics.BitmapFactory;
 import android.net.Uri;
 import android.os.Build;
 import android.widget.RemoteViews;
+import java.io.File;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -19,7 +20,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Home-screen widget: now playing + queue status + quick launches.
+ * Home-screen media controller widget (now playing + prev / play-pause / next).
  *
  * Playback/metadata are pushed from the WebView via {@link WidgetBridgePlugin}.
  * Buttons enqueue actions that {@link MainActivity} delivers to JS.
@@ -59,14 +60,14 @@ public class DowntifyAppWidget extends AppWidgetProvider {
             String cmd = "toggle";
             if (WidgetSnapshot.ACTION_NEXT.equals(action)) cmd = "next";
             if (WidgetSnapshot.ACTION_PREV.equals(action)) cmd = "prev";
-            WidgetSnapshot.setPendingAction(context, cmd, null);
+            WidgetSnapshot.setPendingAction(context, cmd, "player");
             openApp(context, "player");
             return;
         }
 
         if (WidgetSnapshot.ACTION_OPEN.equals(action)) {
             String route = intent.getStringExtra(WidgetSnapshot.EXTRA_ROUTE);
-            if (route == null || route.isEmpty()) route = "home";
+            if (route == null || route.isEmpty()) route = "player";
             WidgetSnapshot.setPendingAction(context, "open", route);
             openApp(context, route);
         }
@@ -93,9 +94,7 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         String artist = prefs.getString("artist", "");
         boolean playing = prefs.getBoolean("playing", false);
         boolean hasTrack = prefs.getBoolean("has_track", false);
-        int queueCount = prefs.getInt("queue_count", 0);
-        String queueLabel = prefs.getString("queue_label", "");
-        boolean serverOk = prefs.getBoolean("server_ok", false);
+        boolean hasCoverFile = prefs.getBoolean("has_cover_file", false);
         String coverUrl = prefs.getString("cover_url", "");
 
         RemoteViews views = new RemoteViews(
@@ -109,21 +108,6 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         if (artist == null) artist = "";
         views.setTextViewText(R.id.widget_title, title);
         views.setTextViewText(R.id.widget_artist, artist);
-
-        String status;
-        if (queueCount > 0) {
-            status =
-                queueCount +
-                (queueCount == 1 ? " download" : " downloads");
-            if (queueLabel != null && !queueLabel.trim().isEmpty()) {
-                status += " · " + queueLabel.trim();
-            }
-        } else if (serverOk) {
-            status = "Server connected · idle";
-        } else {
-            status = "Open Downtify to sync status";
-        }
-        views.setTextViewText(R.id.widget_status, status);
 
         views.setImageViewResource(
             R.id.widget_play,
@@ -146,27 +130,23 @@ public class DowntifyAppWidget extends AppWidgetProvider {
             R.id.widget_prev,
             actionPending(context, WidgetSnapshot.ACTION_PREV, appWidgetId, 13)
         );
-        views.setOnClickPendingIntent(
-            R.id.widget_btn_search,
-            openPending(context, "search", appWidgetId, 21)
-        );
-        views.setOnClickPendingIntent(
-            R.id.widget_btn_library,
-            openPending(context, "library", appWidgetId, 22)
-        );
-        views.setOnClickPendingIntent(
-            R.id.widget_btn_downloads,
-            openPending(context, "download", appWidgetId, 23)
-        );
-        views.setOnClickPendingIntent(
-            R.id.widget_btn_monitor,
-            openPending(context, "monitor", appWidgetId, 24)
-        );
 
-        views.setImageViewResource(R.id.widget_cover, R.mipmap.ic_launcher);
+        Bitmap coverBitmap = null;
+        if (hasCoverFile) {
+            coverBitmap = decodeCoverFile(WidgetSnapshot.coverFile(context));
+        }
+        if (coverBitmap != null) {
+            views.setImageViewBitmap(R.id.widget_cover, coverBitmap);
+        } else {
+            views.setImageViewResource(R.id.widget_cover, R.mipmap.ic_launcher);
+        }
         manager.updateAppWidget(appWidgetId, views);
 
-        if (coverUrl != null && coverUrl.startsWith("http")) {
+        if (
+            coverBitmap == null &&
+            coverUrl != null &&
+            coverUrl.startsWith("http")
+        ) {
             final String url = coverUrl;
             COVER_EXEC.execute(() -> {
                 Bitmap bitmap = downloadCover(url);
@@ -234,10 +214,21 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         launch.addFlags(
             Intent.FLAG_ACTIVITY_NEW_TASK |
             Intent.FLAG_ACTIVITY_SINGLE_TOP |
-            Intent.FLAG_ACTIVITY_CLEAR_TOP
+            Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
         );
         launch.putExtra(WidgetSnapshot.EXTRA_ROUTE, route);
         context.startActivity(launch);
+    }
+
+    private static Bitmap decodeCoverFile(File file) {
+        if (file == null || !file.isFile()) return null;
+        try {
+            Bitmap raw = BitmapFactory.decodeFile(file.getAbsolutePath());
+            if (raw == null) return null;
+            return Bitmap.createScaledBitmap(raw, 256, 256, true);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private static Bitmap downloadCover(String coverUrl) {
@@ -251,8 +242,7 @@ public class DowntifyAppWidget extends AppWidgetProvider {
             try (InputStream in = conn.getInputStream()) {
                 Bitmap raw = BitmapFactory.decodeStream(in);
                 if (raw == null) return null;
-                int size = 256;
-                return Bitmap.createScaledBitmap(raw, size, size, true);
+                return Bitmap.createScaledBitmap(raw, 256, 256, true);
             }
         } catch (Exception ignored) {
             return null;

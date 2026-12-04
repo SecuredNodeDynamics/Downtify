@@ -7,7 +7,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 /**
- * Lets the Vue app push now-playing / queue status into the home-screen widget
+ * Lets the Vue app push now-playing state into the home-screen media widget
  * and consume pending widget button actions.
  */
 @CapacitorPlugin(name = "WidgetBridge")
@@ -19,10 +19,8 @@ public class WidgetBridgePlugin extends Plugin {
         String artist = call.getString("artist", "");
         boolean playing = Boolean.TRUE.equals(call.getBoolean("playing", false));
         boolean hasTrack = Boolean.TRUE.equals(call.getBoolean("hasTrack", false));
-        Integer queueCount = call.getInt("queueCount", 0);
-        String queueLabel = call.getString("queueLabel", "");
-        boolean serverOk = Boolean.TRUE.equals(call.getBoolean("serverOk", false));
         String coverUrl = call.getString("coverUrl", "");
+        String coverBase64 = call.getString("coverBase64", "");
 
         WidgetSnapshot.putSnapshot(
             getContext(),
@@ -30,10 +28,8 @@ public class WidgetBridgePlugin extends Plugin {
             artist,
             playing,
             hasTrack,
-            queueCount == null ? 0 : queueCount,
-            queueLabel,
-            serverOk,
-            coverUrl
+            coverUrl,
+            coverBase64
         );
         DowntifyAppWidget.requestUpdate(getContext());
         call.resolve();
