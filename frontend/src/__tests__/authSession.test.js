@@ -90,6 +90,15 @@ describe('authSession', () => {
     ).toBe(false)
   })
 
+  it('does not treat Jellyfin proxy 401s as a signed-out session', () => {
+    expect(
+      shouldMarkAuthUnauthorized(401, {
+        url: '/api/jellyfin/libraries',
+        headers: { Authorization: 'Bearer admin-token' },
+      })
+    ).toBe(false)
+  })
+
   it('hides admin settings for family profiles', () => {
     applyAuthStatus({
       auth_required: true,

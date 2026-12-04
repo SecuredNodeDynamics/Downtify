@@ -6184,14 +6184,22 @@ def jellyfin_libraries_endpoint(
             detail=f'Cannot connect to Jellyfin server at {jellyfin_url}. Check that the URL is correct and the server is running.',
         )
     except requests.exceptions.HTTPError as e:
-        if e.response.status_code == 401:
+        # Never forward Jellyfin's 401 to clients — axios treats any 401 with
+        # a Downtify Authorization header as a signed-out session.
+        if e.response is not None and e.response.status_code in (401, 403):
             raise HTTPException(
-                status_code=401,
+                status_code=400,
                 detail='Jellyfin API key is invalid or expired',
             )
+        status = (
+            e.response.status_code
+            if e.response is not None
+            else 502
+        )
+        reason = e.response.reason if e.response is not None else str(e)
         raise HTTPException(
-            status_code=e.response.status_code,
-            detail=f'Jellyfin error: {e.response.reason}',
+            status_code=status if 400 <= status < 600 else 502,
+            detail=f'Jellyfin error: {reason}',
         )
     except Exception as e:
         logger.error(f'Error fetching Jellyfin libraries: {e}')

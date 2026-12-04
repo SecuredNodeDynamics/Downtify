@@ -7,7 +7,9 @@ import asyncio
 import json
 import time
 
+import pytest
 import requests
+from fastapi import HTTPException
 
 from downtify import api
 from downtify.api import (
@@ -1037,6 +1039,36 @@ def test_jellyfin_libraries_keeps_untyped_virtual_folders(monkeypatch):
             },
         ],
     }
+
+
+def test_jellyfin_libraries_maps_upstream_401_to_400(monkeypatch):
+    """Jellyfin auth failures must not return HTTP 401 (session logout)."""
+
+    class FakeUnauthorizedResponse:
+        status_code = 401
+        reason = 'Unauthorized'
+
+        def raise_for_status(self):
+            error = requests.exceptions.HTTPError('unauthorized')
+            error.response = self
+            raise error
+
+        def json(self):
+            return {}
+
+    calls = {'n': 0}
+
+    def fake_get(url, headers=None, params=None, timeout=None):
+        calls['n'] += 1
+        return FakeUnauthorizedResponse()
+
+    monkeypatch.setattr('downtify.api.requests.get', fake_get)
+
+    with pytest.raises(HTTPException) as exc:
+        jellyfin_libraries_endpoint('jellyfin.test', 'bad-key')
+    assert exc.value.status_code == 400
+    assert 'API key' in str(exc.value.detail)
+    assert calls['n'] == 2
 
 
 def test_normalized_jellyfin_library_name_removes_hidden_characters():

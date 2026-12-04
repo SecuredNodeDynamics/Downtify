@@ -117,6 +117,9 @@ export function shouldMarkAuthUnauthorized(status, config) {
   if (Number(status) !== 401) return false
   const requestUrl = String(config?.url || '')
   if (requestUrl.includes('/api/auth/')) return false
+  // Proxied third-party auth failures (e.g. bad Jellyfin API key) used to be
+  // re-emitted as 401 and wiped the Downtify session. Ignore those paths.
+  if (requestUrl.includes('/api/jellyfin')) return false
   // Browser <img> and tokenless cover fetches 401 when auth is on. That must
   // not sign family users out while Library JSON still used a valid token.
   return requestHasAuthorization(config)
