@@ -14,6 +14,7 @@ const settings = ref({
   enhance_metadata: true,
   organize_by_artist: false,
   organize_by_album: false,
+  duplicate_match_mode: 'album',
   server_media_location: '',
   jellyfin_url: '',
   jellyfin_api_key: '',
@@ -31,6 +32,7 @@ const settingsOptions = {
   bitrate: ['128', '192', '256', '320'],
   artist_folder_policy: ['artwork_available', 'primary_only', 'existing_only'],
   max_parallel_downloads: [1, 2, 3, 5, 8, 12],
+  duplicate_match_mode: ['album', 'recording'],
   output: '{artists} - {title}.{output-ext}',
 }
 

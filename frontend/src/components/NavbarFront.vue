@@ -85,18 +85,18 @@
             />
             <Icon v-else icon="clarity:moon-line" class="h-5 w-5" />
           </button>
+
+          <DownloadCounterPill />
+
+          <button
+            type="button"
+            class="icon-btn relative z-10 cursor-pointer"
+            :title="t('nav.settings')"
+            @click="openSettingsModal()"
+          >
+            <Icon icon="clarity:cog-line" class="h-5 w-5" />
+          </button>
         </div>
-
-        <DownloadCounterPill />
-
-        <button
-          type="button"
-          class="icon-btn relative z-10 cursor-pointer"
-          :title="t('nav.settings')"
-          @click="openSettingsModal()"
-        >
-          <Icon icon="clarity:cog-line" class="h-5 w-5" />
-        </button>
       </div>
     </div>
   </header>

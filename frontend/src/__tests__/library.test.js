@@ -220,6 +220,8 @@ describe('library path helpers', () => {
     expect(artists[0].files).toHaveLength(2)
   })
 
+  const looseGenreOpts = { minTracks: 1, minAlbums: 0 }
+
   it('normalizes sparse items and buckets unknown genres', () => {
     const item = normalizeLibraryItem({
       file: 'Artist/Album/track.flac',
@@ -232,11 +234,14 @@ describe('library path helpers', () => {
     expect(item.artist).toBe('Artist')
     expect(item.album).toBe('Album')
 
-    const genres = groupGenres([item], 'Unknown genre')
+    const genres = groupGenres([item], 'Unknown genre', looseGenreOpts)
     expect(genres).toHaveLength(1)
     expect(genres[0].name).toBe('Unknown genre')
     expect(
-      groupGenres([item], 'Unknown genre', { includeUnknown: false })
+      groupGenres([item], 'Unknown genre', {
+        ...looseGenreOpts,
+        includeUnknown: false,
+      })
     ).toEqual([])
   })
 
@@ -254,7 +259,7 @@ describe('library path helpers', () => {
       },
     ]
 
-    const genres = groupGenres(items)
+    const genres = groupGenres(items, 'Unknown', looseGenreOpts)
     expect(genres).toHaveLength(1)
     expect(genres[0].name).toBe('Hip-Hop')
     expect(genres[0].files).toHaveLength(2)
@@ -274,7 +279,7 @@ describe('library path helpers', () => {
       },
     ]
 
-    const genres = groupGenres(items)
+    const genres = groupGenres(items, 'Unknown', looseGenreOpts)
     expect(genres).toHaveLength(1)
     expect(genres[0].name).toBe('Progressive Rock')
     expect(genres[0].files).toHaveLength(2)
@@ -294,7 +299,7 @@ describe('library path helpers', () => {
       },
     ]
 
-    const genres = groupGenres(items)
+    const genres = groupGenres(items, 'Unknown', looseGenreOpts)
     expect(genres).toHaveLength(1)
     expect(genres[0].name).toBe('Jazz')
     expect(genres[0].subgenres).toEqual(['Swing'])
@@ -320,7 +325,7 @@ describe('library path helpers', () => {
       },
     ]
 
-    const genres = groupGenres(items)
+    const genres = groupGenres(items, 'Unknown', looseGenreOpts)
     expect(genres.map((genre) => genre.name)).toEqual(['Country', 'R&B'])
     expect(genres.find((genre) => genre.name === 'R&B').subgenres).toEqual([
       'Contemporary R&B',
@@ -336,13 +341,38 @@ describe('library path helpers', () => {
       { file: 'Other/Album C/01.flac', browse_genre: 'Pop' },
     ]
 
-    const genres = groupGenres(items)
+    const genres = groupGenres(items, 'Unknown', looseGenreOpts)
     expect(genres).toHaveLength(1)
     expect(genres[0].coverFiles).toEqual([
       'Artist/Album A/01.flac',
       'Artist/Album B/01.flac',
       'Other/Album C/01.flac',
     ])
+  })
+
+  it('hides sparse genres with too few tracks or albums', () => {
+    const sparse = [
+      { file: 'A/One/01.flac', browse_genre: 'Blues' },
+      { file: 'A/One/02.flac', browse_genre: 'Blues' },
+    ]
+    expect(
+      groupGenres(sparse, 'Unknown', { minTracks: 5, minAlbums: 2 })
+    ).toEqual([])
+
+    const rich = [
+      { file: 'A/Album1/01.flac', browse_genre: 'Jazz' },
+      { file: 'A/Album1/02.flac', browse_genre: 'Jazz' },
+      { file: 'A/Album1/03.flac', browse_genre: 'Jazz' },
+      { file: 'B/Album2/01.flac', browse_genre: 'Jazz' },
+      { file: 'B/Album2/02.flac', browse_genre: 'Jazz' },
+      { file: 'C/Only/01.flac', browse_genre: 'Folk' },
+    ]
+    const genres = groupGenres(rich, 'Unknown', {
+      minTracks: 5,
+      minAlbums: 2,
+    })
+    expect(genres.map((genre) => genre.name)).toEqual(['Jazz'])
+    expect(genres[0].files).toHaveLength(5)
   })
 
   it('provides genre art fallbacks for browse categories', () => {

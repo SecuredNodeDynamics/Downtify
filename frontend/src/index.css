@@ -507,7 +507,7 @@
   }
 
   .settings-mobile-menu-backdrop {
-    @apply fixed z-40 bg-black/30 lg:hidden;
+    @apply fixed z-[100] bg-black/30 lg:hidden;
     top: calc(var(--app-header-height) + var(--app-safe-top));
     right: 0;
     bottom: calc(var(--app-bottom-nav-height) + var(--app-safe-bottom));

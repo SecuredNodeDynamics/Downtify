@@ -349,6 +349,11 @@ export default {
     dupeTab: 'Dupe Check',
     dupeSubtitle:
       'Find tracks that appear more than once and remove the extra copies. The larger or lossless file is kept by default.',
+    dupeModeAlbum:
+      'Matching mode: same album/release (keeps soundtrack and compilation copies).',
+    dupeModeRecording:
+      'Matching mode: same recording (treats the same song across albums as duplicates).',
+    dupeModeSettingsHint: 'Change this in Settings → Duplicate matching.',
     scanDuplicates: 'Scan duplicates',
     scanningDuplicates: 'Scanning duplicates...',
     dupeEmpty: 'No duplicate tracks found.',
@@ -954,6 +959,15 @@ export default {
     organizeByAlbum: 'Organize by album',
     organizeByAlbumHint:
       'Requires organize by artist. Saves each song in an album subfolder inside the artist folder (Artist/Album/song).',
+    duplicateMatchSection: 'Duplicate matching',
+    duplicateMatchAlbum: 'Same album / release',
+    duplicateMatchAlbumHint:
+      'Skip or group only when the track is on the same album.',
+    duplicateMatchRecording: 'Same recording',
+    duplicateMatchRecordingHint:
+      'Treat the same song as a duplicate even across albums and compilations.',
+    duplicateMatchHint:
+      'Used when skipping downloads and when scanning duplicates in Metadata.',
     parallelDownloads: 'Parallel downloads',
     parallelDownloadsHint:
       'Maximum number of songs downloaded simultaneously. Higher values are faster but use more bandwidth.',

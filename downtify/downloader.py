@@ -379,6 +379,20 @@ def preview_audio_for_song(song: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+DUPLICATE_MATCH_ALBUM = 'album'
+DUPLICATE_MATCH_RECORDING = 'recording'
+_VALID_DUPLICATE_MATCH_MODES = frozenset(
+    {DUPLICATE_MATCH_ALBUM, DUPLICATE_MATCH_RECORDING}
+)
+
+
+def normalize_duplicate_match_mode(value: Any) -> str:
+    mode = str(value or DUPLICATE_MATCH_ALBUM).strip().lower()
+    if mode in _VALID_DUPLICATE_MATCH_MODES:
+        return mode
+    return DUPLICATE_MATCH_ALBUM
+
+
 class Downloader:
     """Wraps ``yt-dlp`` plus ``mutagen`` tagging."""
 
@@ -395,6 +409,8 @@ class Downloader:
         download_artist_images: bool = True,
         artist_folder_policy: str = 'artwork_available',
         discogs_token: str = '',
+        duplicate_match_mode: str = DUPLICATE_MATCH_ALBUM,
+        identity_db: Any = None,
     ):
         self.download_dir = Path(download_dir)
         self.download_dir.mkdir(parents=True, exist_ok=True)
@@ -408,6 +424,10 @@ class Downloader:
         self.download_artist_images = download_artist_images
         self.artist_folder_policy = artist_folder_policy
         self.discogs_token = discogs_token
+        self.duplicate_match_mode = normalize_duplicate_match_mode(
+            duplicate_match_mode
+        )
+        self.identity_db = identity_db
 
     @staticmethod
     def _artist_subdir(song: dict[str, Any]) -> str:
@@ -485,12 +505,66 @@ class Downloader:
             index.setdefault(key, []).append(candidate)
         return index
 
+    def _existing_library_path(self, relative: Optional[str]) -> Optional[str]:
+        if not relative:
+            return None
+        path = Path(relative)
+        if not path.is_absolute():
+            path = self.download_dir / path
+        if not path.is_file():
+            return None
+        if path.suffix.lower().lstrip('.') not in _AUDIO_EXTENSIONS:
+            return None
+        try:
+            return path.relative_to(self.download_dir).as_posix()
+        except ValueError:
+            return relative.replace('\\', '/')
+
+    def _identity_duplicate_for(self, song: dict[str, Any]) -> Optional[str]:
+        identity_db = self.identity_db
+        if identity_db is None:
+            return None
+        from .library_identity import song_identity_ids, song_meta_keys
+
+        spotify_id, youtube_id, mb_id = song_identity_ids(song)
+        hit = identity_db.find_by_ids(
+            spotify_id=spotify_id,
+            youtube_id=youtube_id,
+            mb_recording_id=mb_id,
+        )
+        resolved = self._existing_library_path(hit)
+        if resolved:
+            return resolved
+
+        artist_key, title_key, album_key = song_meta_keys(song)
+        if self.duplicate_match_mode == DUPLICATE_MATCH_ALBUM:
+            if not album_key:
+                return None
+            hit = identity_db.find_by_meta(
+                artist_key,
+                title_key,
+                album_key,
+                require_album=True,
+            )
+        else:
+            hit = identity_db.find_by_meta(
+                artist_key,
+                title_key,
+                album_key,
+                require_album=False,
+            )
+        return self._existing_library_path(hit)
+
     def duplicate_filename_for(
         self,
         song: dict[str, Any],
         subdir: Optional[str] = None,
         stem_index: Optional[dict[str, list[Path]]] = None,
     ) -> Optional[str]:
+        hit = self._identity_duplicate_for(song)
+        if hit:
+            return hit
+
         hit = self._duplicate_filename_for_song(
             song, subdir=subdir, stem_index=stem_index
         )
@@ -505,12 +579,22 @@ class Downloader:
             if not name:
                 continue
             solo = {**song, 'artists': [name]}
+            hit = self._identity_duplicate_for(solo)
+            if hit:
+                return hit
             hit = self._duplicate_filename_for_song(
                 solo, subdir=subdir, stem_index=stem_index
             )
             if hit:
                 return hit
         return None
+
+    def _album_gate_allows(self, path: Path, album_key: str) -> bool:
+        if self.duplicate_match_mode == DUPLICATE_MATCH_RECORDING:
+            return True
+        if not album_key:
+            return True
+        return _audio_album_key(path) == album_key
 
     def _duplicate_filename_for_song(
         self,
@@ -528,7 +612,7 @@ class Downloader:
             exact_path = Path(exact)
             if not exact_path.is_absolute():
                 exact_path = self.download_dir / exact
-            if not album_key or _audio_album_key(exact_path) == album_key:
+            if self._album_gate_allows(exact_path, album_key):
                 return exact
 
         if not basename_key:
@@ -544,7 +628,7 @@ class Downloader:
             ]
 
         for candidate in candidates:
-            if album_key and _audio_album_key(candidate) != album_key:
+            if not self._album_gate_allows(candidate, album_key):
                 continue
             return candidate.relative_to(self.download_dir).as_posix()
         return None
@@ -806,6 +890,15 @@ class Downloader:
         except Exception:
             logger.exception('Failed to embed metadata into {}', final_path)
 
+        relative_name = f'{rel_prefix}{final_path.name}'
+        if self.identity_db is not None:
+            try:
+                self.identity_db.upsert_from_song(relative_name, song)
+            except Exception:
+                logger.exception(
+                    'Failed to update library identity for {}', relative_name
+                )
+
         if self.lyrics_providers:
             try:
                 fetched = lyrics_mod.fetch(song, self.lyrics_providers)
@@ -824,7 +917,7 @@ class Downloader:
 
         if progress_cb:
             progress_cb(100.0, 'Done')
-        return f'{rel_prefix}{final_path.name}'
+        return relative_name
 
     def _maybe_save_artist_images(
         self, final_path: Path, song: dict[str, Any]
@@ -1074,6 +1167,80 @@ def embed_metadata(path: Path, song: dict[str, Any]) -> None:
             disc_total=disc_total,
             compilation=compilation,
         )
+
+    try:
+        _embed_identity_tags(path, song)
+    except Exception:
+        logger.exception('Failed to embed identity tags into {}', path)
+
+
+def _embed_identity_tags(path: Path, song: dict[str, Any]) -> None:
+    from .library_identity import (
+        MB_RECORDING_ID3,
+        MB_RECORDING_TAG,
+        SPOTIFY_TAG,
+        YOUTUBE_TAG,
+        song_identity_ids,
+    )
+
+    spotify_id, youtube_id, mb_id = song_identity_ids(song)
+    if not spotify_id and not youtube_id and not mb_id:
+        return
+
+    suffix = path.suffix.lower().lstrip('.')
+    if suffix == 'mp3':
+        try:
+            tags = ID3(str(path))
+        except Exception:
+            tags = ID3()
+        if spotify_id:
+            tags.delall(f'TXXX:{SPOTIFY_TAG}')
+            tags.add(TXXX(encoding=3, desc=SPOTIFY_TAG, text=[spotify_id]))
+        if youtube_id:
+            tags.delall(f'TXXX:{YOUTUBE_TAG}')
+            tags.add(TXXX(encoding=3, desc=YOUTUBE_TAG, text=[youtube_id]))
+        if mb_id:
+            tags.delall(f'TXXX:{MB_RECORDING_ID3}')
+            tags.delall(f'TXXX:{MB_RECORDING_TAG}')
+            tags.add(
+                TXXX(encoding=3, desc=MB_RECORDING_ID3, text=[mb_id])
+            )
+        tags.save(path, v2_version=3)
+        return
+
+    if suffix in {'m4a', 'mp4', 'aac'}:
+        audio = MP4(str(path))
+        if spotify_id:
+            audio[f'----:com.apple.iTunes:{SPOTIFY_TAG}'] = [
+                spotify_id.encode('utf-8')
+            ]
+        if youtube_id:
+            audio[f'----:com.apple.iTunes:{YOUTUBE_TAG}'] = [
+                youtube_id.encode('utf-8')
+            ]
+        if mb_id:
+            audio[f'----:com.apple.iTunes:{MB_RECORDING_TAG}'] = [
+                mb_id.encode('utf-8')
+            ]
+        audio.save()
+        return
+
+    if suffix == 'flac':
+        audio = FLAC(str(path))
+    elif suffix in {'ogg', 'oga'}:
+        audio = OggVorbis(str(path))
+    elif suffix == 'opus':
+        audio = OggOpus(str(path))
+    else:
+        return
+
+    if spotify_id:
+        audio[SPOTIFY_TAG.lower()] = spotify_id
+    if youtube_id:
+        audio[YOUTUBE_TAG.lower()] = youtube_id
+    if mb_id:
+        audio[MB_RECORDING_TAG] = mb_id
+    audio.save()
 
 
 def _tag_mp3(

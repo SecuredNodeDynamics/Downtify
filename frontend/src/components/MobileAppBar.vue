@@ -17,7 +17,7 @@
       <h1 class="mobile-app-bar-title truncate">{{ pageTitle }}</h1>
 
       <div class="mobile-app-bar-actions ml-auto flex shrink-0 items-center gap-1">
-        <HeaderUpdateNotice compact />
+        <HeaderUpdateNotice v-if="!hasRouteAction" compact />
         <button
           v-if="showLibraryRefresh"
           type="button"
@@ -115,13 +115,13 @@ const {
 } = useDownloadRefresh()
 const routeAction = ref(null)
 
+const hasRouteAction = computed(
+  () => Boolean(routeAction.value && routeAction.value.routeName === route.name)
+)
 const showHealthRefresh = computed(() => route.name === 'Health')
 const showLibraryRefresh = computed(() => route.name === 'List')
 const showDownloadRefresh = computed(
-  () =>
-    route.name === 'Download' &&
-    downloadRefreshVisible.value &&
-    !(routeAction.value && routeAction.value.routeName === route.name)
+  () => route.name === 'Download' && downloadRefreshVisible.value
 )
 
 const pageTitle = computed(() => {

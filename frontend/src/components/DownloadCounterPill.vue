@@ -31,13 +31,13 @@ const { t } = useI18n()
 
 <style scoped>
 .download-counter-pill {
-  @apply relative z-0 inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-primary/25 bg-primary/15 px-3 text-sm font-medium text-primary shadow-glow-sm transition-colors hover:bg-primary/20 active:bg-primary/25;
+  @apply relative z-0 inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-primary/25 bg-primary/15 px-3 text-sm font-medium text-primary transition-colors hover:bg-primary/20 active:bg-primary/25;
   isolation: isolate;
+  /* Soft glow so it cannot visually cover neighboring header actions. */
+  box-shadow: 0 2px 8px -2px rgba(26, 208, 92, 0.18);
 }
 
 .download-counter-pill-compact {
   @apply h-8 px-2.5 text-xs;
-  /* Keep the glow from painting over the trailing app-bar action. */
-  box-shadow: 0 2px 8px -2px rgba(26, 208, 92, 0.18);
 }
 </style>

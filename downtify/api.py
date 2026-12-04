@@ -71,11 +71,20 @@ from .auth import (
 )
 from .cover_art import clear_cover_cache, cover_response_for_file
 from .cover_art import resize_image_bytes as cover_art_resize
-from .downloader import Downloader, preview_audio_for_song
+from .downloader import (
+    Downloader,
+    normalize_duplicate_match_mode,
+    preview_audio_for_song,
+)
 from .duplicate_scan import delete_library_files, find_duplicate_groups
 from .genres import GenreWarmupCancelled
 from .history import DownloadHistoryDB
 from .image_proxy import fetch_remote_image, is_allowed_image_url
+from .library_identity import (
+    LibraryIdentityDB,
+    song_identity_ids,
+    song_meta_keys,
+)
 from .library_index import (
     clear_fast_library_entry_cache,
     list_library_files_fast,
@@ -103,6 +112,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     'max_parallel_downloads': 1,
     'organize_by_artist': False,
     'organize_by_album': False,
+    'duplicate_match_mode': 'album',
     'enhance_metadata': True,
     'download_artist_images': True,
     'server_media_location': '',
@@ -424,8 +434,11 @@ class AppState:
     monitor_db: Optional[PlaylistMonitorDB] = None
     auth_db: Optional[AuthDB] = None
     history_db: Optional[DownloadHistoryDB] = None
+    identity_db: Optional[LibraryIdentityDB] = None
     history_reconcile_at: float = 0.0
     download_jobs: dict[str, dict[str, Any]] = {}
+    active_download_keys: set[str] = set()
+    active_download_keys_lock: threading.Lock = threading.Lock()
     download_semaphore: Optional[asyncio.Semaphore] = None
     metadata_scan: dict[str, Any] = {
         'status': 'idle',
@@ -775,6 +788,9 @@ def _load_settings(path: Path) -> dict[str, Any]:
             for k, v in saved.items():
                 if k in DEFAULT_SETTINGS:
                     merged[k] = v
+            merged['duplicate_match_mode'] = normalize_duplicate_match_mode(
+                merged.get('duplicate_match_mode')
+            )
             return merged
     except Exception:
         pass
@@ -1300,6 +1316,9 @@ def _build_health_payload() -> dict[str, Any]:
             'download_lyrics': state.settings.get('download_lyrics'),
             'organize_by_artist': state.settings.get('organize_by_artist'),
             'organize_by_album': state.settings.get('organize_by_album'),
+            'duplicate_match_mode': state.settings.get(
+                'duplicate_match_mode'
+            ),
             'enhance_metadata': state.settings.get('enhance_metadata'),
         },
         'queue': queue,
@@ -3489,7 +3508,15 @@ async def _run_metadata_scan(
 @router.get('/api/metadata/duplicates')
 def scan_duplicate_tracks() -> dict[str, Any]:
     download_dir = _active_download_dir_or_default()
-    return find_duplicate_groups(download_dir)
+    mode = normalize_duplicate_match_mode(
+        state.settings.get('duplicate_match_mode')
+    )
+    return find_duplicate_groups(
+        download_dir,
+        match_mode=mode,
+        identity_db=state.identity_db,
+        rebuild_identity=True,
+    )
 
 
 @router.post('/api/metadata/duplicates/delete')
@@ -3503,7 +3530,9 @@ async def delete_duplicate_tracks(request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail='files is required')
     download_dir = _active_download_dir_or_default()
     result = delete_library_files(
-        download_dir, [str(item) for item in files]
+        download_dir,
+        [str(item) for item in files],
+        identity_db=state.identity_db,
     )
     if result['deleted']:
         invalidate_library_files_cache()
@@ -4959,6 +4988,56 @@ def _ensure_download_queue_capacity(additional: int) -> None:
         )
 
 
+def _duplicate_claim_keys(song: dict[str, Any]) -> list[str]:
+    mode = normalize_duplicate_match_mode(
+        (state.downloader.duplicate_match_mode if state.downloader else None)
+        or state.settings.get('duplicate_match_mode')
+    )
+    keys: list[str] = []
+    spotify_id, youtube_id, mb_id = song_identity_ids(song)
+    if spotify_id:
+        keys.append(f'spotify:{spotify_id}')
+    if youtube_id:
+        keys.append(f'youtube:{youtube_id}')
+    if mb_id:
+        keys.append(f'mb:{mb_id}')
+    artist_key, title_key, album_key = song_meta_keys(song)
+    if artist_key and title_key:
+        if mode == 'album' and album_key:
+            keys.append(f'meta:{artist_key}:{title_key}:{album_key}')
+        else:
+            keys.append(f'meta:{artist_key}:{title_key}')
+    # Preserve order while dropping empties/duplicates.
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for key in keys:
+        if key and key not in seen:
+            seen.add(key)
+            ordered.append(key)
+    return ordered
+
+
+def _claim_download_identity(song: dict[str, Any]) -> tuple[list[str], bool]:
+    """Reserve in-flight identity keys. Returns ``(keys, already_claimed)``."""
+
+    keys = _duplicate_claim_keys(song)
+    if not keys:
+        return [], False
+    with state.active_download_keys_lock:
+        if any(key in state.active_download_keys for key in keys):
+            return keys, True
+        state.active_download_keys.update(keys)
+    return keys, False
+
+
+def _release_download_identity(keys: list[str]) -> None:
+    if not keys:
+        return
+    with state.active_download_keys_lock:
+        for key in keys:
+            state.active_download_keys.discard(key)
+
+
 async def _run_download(
     song: dict[str, Any],
     song_id: str,
@@ -4989,119 +5068,141 @@ async def _run_download(
     if history_id is not None and state.history_db is not None:
         state.history_db.mark_running(history_id)
 
-    if skip_duplicates:
-        existing = await asyncio.to_thread(
-            lambda: state.downloader.duplicate_filename_for(
-                song, subdir=subdir, stem_index=stem_index
-            )
-        )
-        if existing:
-            job['status'] = 'done'
-            job['filename'] = existing
-            job['progress'] = 100
-            job['message'] = 'Already downloaded'
-            if history_id is not None and state.history_db is not None:
-                state.history_db.mark_skipped(history_id, existing)
-            await _broadcast_history_changed(history_id)
-            await state.connections.broadcast({
-                'song': song,
-                'progress': 100,
-                'message': 'Already downloaded',
-                'status': 'done',
-                'filename': existing,
-                **_history_item_for_ws(history_id),
-            })
-            _drop_queue_job(song_id)
-            return existing
-
-    await state.connections.broadcast({
-        'song': song,
-        'progress': 0,
-        'message': '',
-        'status': 'downloading',
-    })
-
-    last_progress_broadcast = {'at': 0.0, 'pct': -1.0, 'message': ''}
-
-    def progress(pct: float, message: str) -> None:
-        j = state.download_jobs.get(song_id)
-        if j:
-            j['progress'] = pct
-            j['message'] = message
-        now = time.monotonic()
-        previous_pct = float(last_progress_broadcast['pct'])
-        progress_delta = abs(float(pct) - previous_pct)
-        message_changed = message != last_progress_broadcast['message']
-        enough_time = (
-            now - float(last_progress_broadcast['at'])
-            >= DOWNLOAD_PROGRESS_MIN_INTERVAL
-        )
-        important_progress = pct >= 100 or progress_delta >= 10
-        if (
-            not important_progress
-            and progress_delta < DOWNLOAD_PROGRESS_MIN_DELTA
-            and not (message_changed and enough_time)
-            and not enough_time
-        ):
-            return
-        last_progress_broadcast.update({
-            'at': now,
-            'pct': pct,
-            'message': message,
-        })
-        asyncio.run_coroutine_threadsafe(
-            state.connections.broadcast({
-                'song': song,
-                'progress': pct,
-                'message': message,
-                'status': 'downloading',
-            }),
-            loop,
-        )
-
-    sem = state.download_semaphore
+    claimed_keys: list[str] = []
     try:
-        async with sem if sem is not None else contextlib.nullcontext():
-            filename = await loop.run_in_executor(
-                None,
-                lambda: state.downloader.download(
-                    song, progress, subdir=subdir
-                ),
+        if skip_duplicates:
+            existing = await asyncio.to_thread(
+                lambda: state.downloader.duplicate_filename_for(
+                    song, subdir=subdir, stem_index=stem_index
+                )
             )
-    except Exception as exc:
-        logger.exception('Download failed for {}', song_id)
-        job['status'] = 'error'
-        job['message'] = f'Error: {exc}'
-        if history_id is not None and state.history_db is not None:
-            state.history_db.mark_error(history_id, str(exc))
-        await _broadcast_history_changed(history_id)
+            if existing:
+                job['status'] = 'done'
+                job['filename'] = existing
+                job['progress'] = 100
+                job['message'] = 'Already downloaded'
+                if history_id is not None and state.history_db is not None:
+                    state.history_db.mark_skipped(history_id, existing)
+                await _broadcast_history_changed(history_id)
+                await state.connections.broadcast({
+                    'song': song,
+                    'progress': 100,
+                    'message': 'Already downloaded',
+                    'status': 'done',
+                    'filename': existing,
+                    **_history_item_for_ws(history_id),
+                })
+                _drop_queue_job(song_id)
+                return existing
+
+            claimed_keys, already_claimed = _claim_download_identity(song)
+            if already_claimed:
+                job['status'] = 'done'
+                job['progress'] = 100
+                job['message'] = 'Already downloading'
+                if history_id is not None and state.history_db is not None:
+                    state.history_db.mark_skipped(history_id, '')
+                await _broadcast_history_changed(history_id)
+                await state.connections.broadcast({
+                    'song': song,
+                    'progress': 100,
+                    'message': 'Already downloading',
+                    'status': 'done',
+                    **_history_item_for_ws(history_id),
+                })
+                _drop_queue_job(song_id)
+                return None
+
         await state.connections.broadcast({
             'song': song,
             'progress': 0,
-            'message': f'Error: {exc}',
-            'status': 'error',
+            'message': '',
+            'status': 'downloading',
+        })
+
+        last_progress_broadcast = {'at': 0.0, 'pct': -1.0, 'message': ''}
+
+        def progress(pct: float, message: str) -> None:
+            j = state.download_jobs.get(song_id)
+            if j:
+                j['progress'] = pct
+                j['message'] = message
+            now = time.monotonic()
+            previous_pct = float(last_progress_broadcast['pct'])
+            progress_delta = abs(float(pct) - previous_pct)
+            message_changed = message != last_progress_broadcast['message']
+            enough_time = (
+                now - float(last_progress_broadcast['at'])
+                >= DOWNLOAD_PROGRESS_MIN_INTERVAL
+            )
+            important_progress = pct >= 100 or progress_delta >= 10
+            if (
+                not important_progress
+                and progress_delta < DOWNLOAD_PROGRESS_MIN_DELTA
+                and not (message_changed and enough_time)
+                and not enough_time
+            ):
+                return
+            last_progress_broadcast.update({
+                'at': now,
+                'pct': pct,
+                'message': message,
+            })
+            asyncio.run_coroutine_threadsafe(
+                state.connections.broadcast({
+                    'song': song,
+                    'progress': pct,
+                    'message': message,
+                    'status': 'downloading',
+                }),
+                loop,
+            )
+
+        sem = state.download_semaphore
+        try:
+            async with sem if sem is not None else contextlib.nullcontext():
+                filename = await loop.run_in_executor(
+                    None,
+                    lambda: state.downloader.download(
+                        song, progress, subdir=subdir
+                    ),
+                )
+        except Exception as exc:
+            logger.exception('Download failed for {}', song_id)
+            job['status'] = 'error'
+            job['message'] = f'Error: {exc}'
+            if history_id is not None and state.history_db is not None:
+                state.history_db.mark_error(history_id, str(exc))
+            await _broadcast_history_changed(history_id)
+            await state.connections.broadcast({
+                'song': song,
+                'progress': 0,
+                'message': f'Error: {exc}',
+                'status': 'error',
+                **_history_item_for_ws(history_id),
+            })
+            _drop_queue_job(song_id)
+            raise
+
+        job['status'] = 'done'
+        job['filename'] = filename
+        job['progress'] = 100
+        if history_id is not None and state.history_db is not None:
+            state.history_db.mark_done(history_id, filename)
+        notify_library_changed()
+        await _broadcast_history_changed(history_id)
+        await state.connections.broadcast({
+            'song': song,
+            'progress': 100,
+            'message': 'Done',
+            'status': 'done',
+            'filename': filename,
             **_history_item_for_ws(history_id),
         })
         _drop_queue_job(song_id)
-        raise
-
-    job['status'] = 'done'
-    job['filename'] = filename
-    job['progress'] = 100
-    if history_id is not None and state.history_db is not None:
-        state.history_db.mark_done(history_id, filename)
-    notify_library_changed()
-    await _broadcast_history_changed(history_id)
-    await state.connections.broadcast({
-        'song': song,
-        'progress': 100,
-        'message': 'Done',
-        'status': 'done',
-        'filename': filename,
-        **_history_item_for_ws(history_id),
-    })
-    _drop_queue_job(song_id)
-    return filename
+        return filename
+    finally:
+        _release_download_identity(claimed_keys)
 
 
 @router.post('/api/download/url')
@@ -5525,6 +5626,12 @@ async def update_settings_endpoint(
                 state.downloader.organize_by_album = bool(
                     payload['organize_by_album']
                 )
+            if 'duplicate_match_mode' in payload:
+                mode = normalize_duplicate_match_mode(
+                    payload.get('duplicate_match_mode')
+                )
+                state.settings['duplicate_match_mode'] = mode
+                state.downloader.duplicate_match_mode = mode
             if 'enhance_metadata' in payload:
                 state.downloader.enhance_metadata = bool(
                     payload['enhance_metadata']

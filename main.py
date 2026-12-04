@@ -175,6 +175,9 @@ def build_app() -> FastAPI:
     api.state.history_db = DownloadHistoryDB(
         DATABASE_DIR / 'download_history.db'
     )
+    api.state.identity_db = api.LibraryIdentityDB(
+        DATABASE_DIR / 'library_identity.db'
+    )
 
     api.state.version = runtime_version
     # On the Android APK, skip probing settings.json media paths here.
@@ -186,6 +189,11 @@ def build_app() -> FastAPI:
     else:
         active_download_dir = api._effective_download_dir(DOWNLOAD_DIR)
         active_download_dir.mkdir(parents=True, exist_ok=True)
+    api.state.settings['duplicate_match_mode'] = (
+        api.normalize_duplicate_match_mode(
+            api.state.settings.get('duplicate_match_mode')
+        )
+    )
     api.state.downloader = Downloader(
         active_download_dir,
         audio_format=api.state.settings['format'],
@@ -211,6 +219,8 @@ def build_app() -> FastAPI:
             or 'artwork_available'
         ),
         discogs_token=str(api.state.settings.get('discogs_token') or ''),
+        duplicate_match_mode=api.state.settings.get('duplicate_match_mode'),
+        identity_db=api.state.identity_db,
     )
     api.state.auth_db = api.AuthDB(DATABASE_DIR / 'downtify_auth.db')
     app.include_router(api.router)

@@ -438,9 +438,18 @@ export function libraryGenreName(item, unknownLabel = 'Unknown', options = {}) {
   return normalizeGenreDisplayName(raw)
 }
 
+/** Minimum tracks before a genre appears in Library browse. */
+export const DEFAULT_GENRE_MIN_TRACKS = 5
+
 export function groupGenres(items, unknownLabel = 'Unknown', options = {}) {
   const grouped = new Map()
   const includeUnknown = options.includeUnknown !== false
+  const minTracks = Math.max(
+    1,
+    Number(options.minTracks ?? DEFAULT_GENRE_MIN_TRACKS) ||
+      DEFAULT_GENRE_MIN_TRACKS
+  )
+  const minAlbums = Math.max(0, Number(options.minAlbums ?? 2) || 0)
 
   for (const raw of items) {
     const item = normalizeLibraryItem(raw, options)
@@ -451,11 +460,14 @@ export function groupGenres(items, unknownLabel = 'Unknown', options = {}) {
       grouped.set(name, {
         name,
         files: [],
+        albums: new Set(),
         subgenres: new Set(),
       })
     }
     const bucket = grouped.get(name)
     bucket.files.push(item.file)
+    const albumKey = `${item.artist || ''}\0${item.album || ''}`.trim()
+    if (albumKey && albumKey !== '\0') bucket.albums.add(albumKey)
     if (
       item.browse_genre &&
       normalizeGenreDisplayName(item.browse_genre) !== name
@@ -467,6 +479,11 @@ export function groupGenres(items, unknownLabel = 'Unknown', options = {}) {
   }
 
   return Array.from(grouped.values())
+    .filter((genre) => {
+      if (genre.files.length < minTracks) return false
+      if (minAlbums > 0 && genre.albums.size < minAlbums) return false
+      return true
+    })
     .map((genre) => ({
       name: genre.name,
       files: genre.files,

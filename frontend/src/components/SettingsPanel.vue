@@ -812,6 +812,47 @@
           </div>
         </div>
 
+        <!-- Duplicate matching -->
+        <div>
+          <label
+            class="block text-xs font-semibold uppercase tracking-wider text-base-content/50 mb-2"
+          >
+            {{ t('settings.duplicateMatchSection') }}
+          </label>
+          <div class="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+            <button
+              v-for="mode in sm.settingsOptions.duplicate_match_mode"
+              :key="mode"
+              type="button"
+              class="rounded-xl border px-3 py-2.5 text-left text-sm font-medium transition-colors"
+              :class="[
+                sm.settings.value.duplicate_match_mode === mode
+                  ? 'border-primary/50 bg-primary/10 text-primary'
+                  : 'border-white/10 hover:border-white/20 hover:bg-white/5',
+              ]"
+              @click="sm.settings.value.duplicate_match_mode = mode"
+            >
+              <span class="block">
+                {{
+                  mode === 'recording'
+                    ? t('settings.duplicateMatchRecording')
+                    : t('settings.duplicateMatchAlbum')
+                }}
+              </span>
+              <span class="mt-0.5 block text-[11px] font-normal text-base-content/50">
+                {{
+                  mode === 'recording'
+                    ? t('settings.duplicateMatchRecordingHint')
+                    : t('settings.duplicateMatchAlbumHint')
+                }}
+              </span>
+            </button>
+          </div>
+          <p class="text-[11px] text-base-content/40 mt-1.5">
+            {{ t('settings.duplicateMatchHint') }}
+          </p>
+        </div>
+
         <!-- Parallel downloads -->
         <div>
           <label

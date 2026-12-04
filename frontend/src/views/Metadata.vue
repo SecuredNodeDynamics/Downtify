@@ -1176,6 +1176,14 @@
         <p class="mb-4 text-sm text-base-content/60">
           {{ t('metadata.dupeSubtitle') }}
         </p>
+        <p class="mb-4 text-xs text-base-content/45">
+          {{
+            sm.settings.value.duplicate_match_mode === 'recording'
+              ? t('metadata.dupeModeRecording')
+              : t('metadata.dupeModeAlbum')
+          }}
+          {{ t('metadata.dupeModeSettingsHint') }}
+        </p>
         <div v-if="dupeScanned" class="metadata-summary mb-4">
           <div class="metadata-summary-item">
             <p class="text-base-content/40">
@@ -4248,7 +4256,7 @@ async function syncJellyfinAfterImageRepairs(repairedCount) {
 }
 
 .metadata-mobile-menu-backdrop {
-  @apply fixed z-40 bg-black/30;
+  @apply fixed z-[100] bg-black/30;
   top: calc(var(--app-header-height) + var(--app-safe-top));
   right: 0;
   bottom: calc(var(--app-bottom-nav-height) + var(--app-safe-bottom));

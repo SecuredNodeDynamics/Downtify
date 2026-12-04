@@ -357,6 +357,12 @@ export default {
     dupeTab: 'Duplicados',
     dupeSubtitle:
       'Encuentra canciones que aparecen mas de una vez y elimina las copias extra. Se conserva el archivo mas grande o sin perdida.',
+    dupeModeAlbum:
+      'Modo de coincidencia: mismo album/lanzamiento (conserva copias de bandas sonoras y recopilatorios).',
+    dupeModeRecording:
+      'Modo de coincidencia: misma grabacion (trata la misma cancion en distintos albumes como duplicados).',
+    dupeModeSettingsHint:
+      'Cambialo en Ajustes → Coincidencia de duplicados.',
     scanDuplicates: 'Buscar duplicados',
     scanningDuplicates: 'Buscando duplicados...',
     dupeEmpty: 'No se encontraron canciones duplicadas.',
@@ -978,6 +984,15 @@ export default {
     organizeByAlbum: 'Organizar por álbum',
     organizeByAlbumHint:
       'Requiere organizar por artista. Guarda cada canción en una subcarpeta de álbum dentro de la carpeta del artista (Artista/Álbum/canción).',
+    duplicateMatchSection: 'Coincidencia de duplicados',
+    duplicateMatchAlbum: 'Mismo álbum / lanzamiento',
+    duplicateMatchAlbumHint:
+      'Omite o agrupa solo cuando la pista está en el mismo álbum.',
+    duplicateMatchRecording: 'Misma grabación',
+    duplicateMatchRecordingHint:
+      'Trata la misma canción como duplicado aunque esté en álbumes o recopilatorios distintos.',
+    duplicateMatchHint:
+      'Se usa al omitir descargas y al buscar duplicados en Metadatos.',
     parallelDownloads: 'Descargas paralelas',
     parallelDownloadsHint:
       'Número máximo de canciones descargadas simultáneamente. Valores más altos son más rápidos pero consumen más ancho de banda.',
