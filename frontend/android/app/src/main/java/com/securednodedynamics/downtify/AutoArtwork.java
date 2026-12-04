@@ -2,11 +2,15 @@ package com.securednodedynamics.downtify;
 
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Paint;
+import android.graphics.Typeface;
 import androidx.annotation.Nullable;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
+import java.util.Locale;
 
 /**
  * Binder-safe cover art helpers for Android Auto MediaMetadata.artworkData.
@@ -20,6 +24,7 @@ final class AutoArtwork {
     static final int JPEG_QUALITY = 82;
     /** Keep artwork payloads small enough for binder MediaItem lists. */
     static final int MAX_BYTES = 180_000;
+    static final int LETTER_TILE_PX = 256;
 
     private AutoArtwork() {}
 
@@ -30,6 +35,45 @@ final class AutoArtwork {
             return scaleToJpeg(readAll(in));
         } catch (IOException ignored) {
             return null;
+        }
+    }
+
+    /**
+     * Placeholder tile for A–Z / # letter buckets so Auto never shows a broken
+     * image glyph when the parent folder is rendered as a grid.
+     */
+    @Nullable
+    static byte[] letterTileJpeg(@Nullable String letter) {
+        String label =
+            (letter == null || letter.isEmpty())
+                ? "#"
+                : letter.substring(0, 1).toUpperCase(Locale.US);
+        Bitmap bitmap = Bitmap.createBitmap(
+            LETTER_TILE_PX,
+            LETTER_TILE_PX,
+            Bitmap.Config.ARGB_8888
+        );
+        try {
+            Canvas canvas = new Canvas(bitmap);
+            canvas.drawColor(0xFF2C2C2C);
+            Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            paint.setColor(0xFFFFFFFF);
+            paint.setTextAlign(Paint.Align.CENTER);
+            paint.setTypeface(Typeface.create(Typeface.DEFAULT, Typeface.BOLD));
+            paint.setTextSize(label.equals("#") ? 150f : 160f);
+            Paint.FontMetrics fm = paint.getFontMetrics();
+            float x = LETTER_TILE_PX / 2f;
+            float y = LETTER_TILE_PX / 2f - (fm.ascent + fm.descent) / 2f;
+            canvas.drawText(label, x, y, paint);
+
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, out)) {
+                return null;
+            }
+            byte[] bytes = out.toByteArray();
+            return bytes.length == 0 ? null : bytes;
+        } finally {
+            bitmap.recycle();
         }
     }
 

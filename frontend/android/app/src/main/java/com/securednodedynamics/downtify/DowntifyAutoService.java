@@ -13,7 +13,9 @@ import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.Player;
+import androidx.media3.common.util.UnstableApi;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.session.CommandButton;
 import androidx.media3.session.DefaultMediaNotificationProvider;
 import androidx.media3.session.LibraryResult;
 import androidx.media3.session.MediaLibraryService;
@@ -45,6 +47,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * Android Auto renders its own UI from this browsable media tree, so this
  * service intentionally avoids phone-only Downtify actions like downloading.
  */
+@UnstableApi
 public class DowntifyAutoService extends MediaLibraryService {
 
     private static final String ROOT_ID = "downtify:auto:root";
@@ -141,6 +144,16 @@ public class DowntifyAutoService extends MediaLibraryService {
                     if (!mediaItem.mediaId.startsWith(TRACK_PREFIX)) return;
                     rememberRecent(mediaItem.mediaId);
                 }
+
+                @Override
+                public void onShuffleModeEnabledChanged(boolean shuffleModeEnabled) {
+                    updateTransportButtons();
+                }
+
+                @Override
+                public void onRepeatModeChanged(int repeatMode) {
+                    updateTransportButtons();
+                }
             }
         );
         session = new MediaLibrarySession.Builder(
@@ -149,8 +162,54 @@ public class DowntifyAutoService extends MediaLibraryService {
             new AutoSessionCallback()
         )
             .setId("downtify-auto")
+            .setCustomLayout(transportButtons())
+            .setMediaButtonPreferences(transportButtons())
             .build();
         requestScan(true);
+    }
+
+    private void updateTransportButtons() {
+        MediaLibrarySession current = session;
+        if (current == null || player == null) return;
+        ImmutableList<CommandButton> buttons = transportButtons();
+        current.setCustomLayout(buttons);
+        current.setMediaButtonPreferences(buttons);
+    }
+
+    private ImmutableList<CommandButton> transportButtons() {
+        boolean shuffleOn = player != null && player.getShuffleModeEnabled();
+        int repeatMode =
+            player == null ? Player.REPEAT_MODE_OFF : player.getRepeatMode();
+
+        CommandButton shuffle = new CommandButton.Builder(
+            shuffleOn ? CommandButton.ICON_SHUFFLE_ON : CommandButton.ICON_SHUFFLE_OFF
+        )
+            .setDisplayName(shuffleOn ? "Shuffle on" : "Shuffle off")
+            .setPlayerCommand(Player.COMMAND_SET_SHUFFLE_MODE, !shuffleOn)
+            .build();
+
+        int repeatIcon;
+        String repeatName;
+        int nextRepeat;
+        if (repeatMode == Player.REPEAT_MODE_ONE) {
+            repeatIcon = CommandButton.ICON_REPEAT_ONE;
+            repeatName = "Repeat one";
+            nextRepeat = Player.REPEAT_MODE_OFF;
+        } else if (repeatMode == Player.REPEAT_MODE_ALL) {
+            repeatIcon = CommandButton.ICON_REPEAT_ALL;
+            repeatName = "Repeat all";
+            nextRepeat = Player.REPEAT_MODE_ONE;
+        } else {
+            repeatIcon = CommandButton.ICON_REPEAT_OFF;
+            repeatName = "Repeat off";
+            nextRepeat = Player.REPEAT_MODE_ALL;
+        }
+        CommandButton repeat = new CommandButton.Builder(repeatIcon)
+            .setDisplayName(repeatName)
+            .setPlayerCommand(Player.COMMAND_SET_REPEAT_MODE, nextRepeat)
+            .build();
+
+        return ImmutableList.of(shuffle, repeat);
     }
 
     @Nullable
@@ -320,9 +379,12 @@ public class DowntifyAutoService extends MediaLibraryService {
             Player.Commands playerCommands = new Player.Commands.Builder()
                 .addAllCommands()
                 .build();
+            ImmutableList<CommandButton> buttons = transportButtons();
             return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(sessionCommands)
                 .setAvailablePlayerCommands(playerCommands)
+                .setCustomLayout(buttons)
+                .setMediaButtonPreferences(buttons)
                 .build();
         }
 
@@ -614,13 +676,14 @@ public class DowntifyAutoService extends MediaLibraryService {
             );
         }
         if (ARTISTS_ID.equals(mediaId)) {
+            // Letter index is a list; grids are for real artist/album tiles.
             return browsable(
                 ARTISTS_ID,
                 "Artists",
                 null,
                 false,
                 MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS,
-                CONTENT_STYLE_GRID,
+                CONTENT_STYLE_LIST,
                 firstLibraryArt(library()),
                 firstLibraryArtData(library())
             );
@@ -632,7 +695,7 @@ public class DowntifyAutoService extends MediaLibraryService {
                 null,
                 false,
                 MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS,
-                CONTENT_STYLE_GRID,
+                CONTENT_STYLE_LIST,
                 firstLibraryArt(library()),
                 firstLibraryArtData(library())
             );
@@ -708,6 +771,8 @@ public class DowntifyAutoService extends MediaLibraryService {
 
         String baseId = AutoBrowseHelpers.stripPageSuffix(mediaId, PAGE_MARKER);
         if (baseId.startsWith(ARTIST_LETTER_PREFIX)) {
+            MediaItem cached = current.artistLetterItems.get(baseId);
+            if (cached != null) return cached;
             String letter = baseId.substring(ARTIST_LETTER_PREFIX.length());
             return browsable(
                 mediaId,
@@ -715,10 +780,14 @@ public class DowntifyAutoService extends MediaLibraryService {
                 "Artists",
                 false,
                 MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS,
-                CONTENT_STYLE_LIST
+                CONTENT_STYLE_GRID,
+                null,
+                AutoArtwork.letterTileJpeg(letter)
             );
         }
         if (baseId.startsWith(ALBUM_LETTER_PREFIX)) {
+            MediaItem cached = current.albumLetterItems.get(baseId);
+            if (cached != null) return cached;
             String letter = baseId.substring(ALBUM_LETTER_PREFIX.length());
             return browsable(
                 mediaId,
@@ -726,7 +795,9 @@ public class DowntifyAutoService extends MediaLibraryService {
                 "Albums",
                 false,
                 MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS,
-                CONTENT_STYLE_GRID
+                CONTENT_STYLE_GRID,
+                null,
+                AutoArtwork.letterTileJpeg(letter)
             );
         }
         if (mediaId.startsWith(ARTIST_PREFIX)) {
@@ -738,8 +809,9 @@ public class DowntifyAutoService extends MediaLibraryService {
                     null,
                     true,
                     MediaMetadata.MEDIA_TYPE_ARTIST,
-                    CONTENT_STYLE_LIST,
-                    current.artUriForArtist(mediaId)
+                    CONTENT_STYLE_GRID,
+                    current.artUriForArtist(mediaId),
+                    current.artDataForArtist(mediaId)
                 );
             }
         }
@@ -757,8 +829,9 @@ public class DowntifyAutoService extends MediaLibraryService {
                     artist,
                     true,
                     MediaMetadata.MEDIA_TYPE_ALBUM,
-                    CONTENT_STYLE_LIST,
-                    current.artUriForAlbum(mediaId)
+                    CONTENT_STYLE_GRID,
+                    current.artUriForAlbum(mediaId),
+                    current.artDataForAlbum(mediaId)
                 );
             }
         }
@@ -812,7 +885,7 @@ public class DowntifyAutoService extends MediaLibraryService {
                     "Browse by artist",
                     false,
                     MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS,
-                    CONTENT_STYLE_GRID,
+                    CONTENT_STYLE_LIST,
                     firstLibraryArt(current),
                     firstLibraryArtData(current)
                 )
@@ -824,7 +897,7 @@ public class DowntifyAutoService extends MediaLibraryService {
                     "Browse by album",
                     false,
                     MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS,
-                    CONTENT_STYLE_GRID,
+                    CONTENT_STYLE_LIST,
                     firstLibraryArt(current),
                     firstLibraryArtData(current)
                 )
@@ -1743,6 +1816,31 @@ public class DowntifyAutoService extends MediaLibraryService {
                 String letter = letterId.substring(ARTIST_LETTER_PREFIX.length());
                 List<String> ids = artistIdsByLetter.get(letterId);
                 int count = ids == null ? 0 : ids.size();
+                Uri letterArt = null;
+                byte[] letterArtData = null;
+                if (ids != null) {
+                    for (String artistId : ids) {
+                        List<Track> artistTracks = byArtist.get(artistId);
+                        if (artistTracks == null) continue;
+                        for (Track track : artistTracks) {
+                            if (letterArt == null && track.artworkUri != null) {
+                                letterArt = track.artworkUri;
+                            }
+                            if (
+                                letterArtData == null &&
+                                track.artworkData != null &&
+                                track.artworkData.length > 0
+                            ) {
+                                letterArtData = track.artworkData;
+                            }
+                            if (letterArt != null && letterArtData != null) break;
+                        }
+                        if (letterArt != null && letterArtData != null) break;
+                    }
+                }
+                if (letterArtData == null) {
+                    letterArtData = AutoArtwork.letterTileJpeg(letter);
+                }
                 artistLetterItems.put(
                     letterId,
                     browsable(
@@ -1751,7 +1849,9 @@ public class DowntifyAutoService extends MediaLibraryService {
                         count == 1 ? "1 artist" : count + " artists",
                         false,
                         MediaMetadata.MEDIA_TYPE_FOLDER_ARTISTS,
-                        CONTENT_STYLE_LIST
+                        CONTENT_STYLE_GRID,
+                        letterArt,
+                        letterArtData
                     )
                 );
             }
@@ -1768,6 +1868,29 @@ public class DowntifyAutoService extends MediaLibraryService {
                 String letter = letterId.substring(ALBUM_LETTER_PREFIX.length());
                 List<String> ids = albumIdsByLetter.get(letterId);
                 int count = ids == null ? 0 : ids.size();
+                Uri letterArt = null;
+                byte[] letterArtData = null;
+                if (ids != null) {
+                    for (String albumId : ids) {
+                        List<Track> albumTracks = byAlbum.get(albumId);
+                        if (albumTracks == null || albumTracks.isEmpty()) continue;
+                        Track track = albumTracks.get(0);
+                        if (letterArt == null && track.artworkUri != null) {
+                            letterArt = track.artworkUri;
+                        }
+                        if (
+                            letterArtData == null &&
+                            track.artworkData != null &&
+                            track.artworkData.length > 0
+                        ) {
+                            letterArtData = track.artworkData;
+                        }
+                        if (letterArt != null && letterArtData != null) break;
+                    }
+                }
+                if (letterArtData == null) {
+                    letterArtData = AutoArtwork.letterTileJpeg(letter);
+                }
                 albumLetterItems.put(
                     letterId,
                     browsable(
@@ -1776,7 +1899,9 @@ public class DowntifyAutoService extends MediaLibraryService {
                         count == 1 ? "1 album" : count + " albums",
                         false,
                         MediaMetadata.MEDIA_TYPE_FOLDER_ALBUMS,
-                        CONTENT_STYLE_GRID
+                        CONTENT_STYLE_GRID,
+                        letterArt,
+                        letterArtData
                     )
                 );
             }

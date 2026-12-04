@@ -66,11 +66,12 @@ Use a release-signed APK built with `bash scripts/build-android-apk.sh`.
 - [ ] Confirm Downtify appears in the app list.
 - [ ] Confirm root tabs are Listen, Artists, Albums, and Genres (no flat All Tracks).
 - [ ] Listen → Shuffle all starts playback; Recently played / Recently added open track lists with cover art.
-- [ ] Artists / Albums browse as art-forward grids (not a plain text-only list) when the head unit supports grids.
-- [ ] Artists → letter bucket → artist → Shuffle row + tracks; Albums → letter → album → Shuffle row + tracks.
+- [ ] Artists / Albums letter index shows A–Z rows (or letter tiles with art), never broken-image triangles.
+- [ ] Artists → letter → artist grid with covers; Albums → letter → album grid with covers.
+- [ ] Artists → letter → artist → Shuffle row + tracks; Albums → letter → album → Shuffle row + tracks.
 - [ ] Confirm album/artist/track rows show cover art when tags or folder covers exist.
 - [ ] Press play on an artist, album, genre, and track row.
-- [ ] Confirm now-playing exposes shuffle / repeat controls and they change playback order.
+- [ ] Confirm now-playing shows shuffle / repeat buttons and they change playback order.
 - [ ] Search by title/artist and play a result.
 - [ ] Confirm the active track shows title, artist, and cover art in Android Auto.
 
