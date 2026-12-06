@@ -223,12 +223,15 @@ onMounted(async () => {
       { App },
       { resolveNativeInstalledVersion },
       { startWidgetBridge },
+      { startAutoLibraryBridge },
     ] = await Promise.all([
       import('@capacitor/app'),
       import('./model/appVersion'),
       import('./model/widgetBridge'),
+      import('./model/autoLibraryBridge'),
     ])
     startWidgetBridge()
+    startAutoLibraryBridge()
     await resolveNativeInstalledVersion()
     await App.addListener('backButton', () => {
       for (const id of ['mobile-more-sheet', 'mobile-search-sheet']) {

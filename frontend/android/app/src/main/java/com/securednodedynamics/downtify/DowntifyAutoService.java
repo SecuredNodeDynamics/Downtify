@@ -40,12 +40,13 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.lang.ref.WeakReference;
 
 /**
- * Native Android Auto / Automotive media surface for downloaded Downtify tracks.
+ * Native Android Auto / Automotive media surface for Downtify tracks.
  *
- * Android Auto renders its own UI from this browsable media tree, so this
- * service intentionally avoids phone-only Downtify actions like downloading.
+ * Uses the same connection mode as the APK UI: on-device download folder in
+ * device mode, or the configured Downtify server library in server mode.
  */
 @UnstableApi
 public class DowntifyAutoService extends MediaLibraryService {
@@ -119,10 +120,31 @@ public class DowntifyAutoService extends MediaLibraryService {
     private final ExecutorService scanExecutor = Executors.newSingleThreadExecutor();
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicBoolean scanInFlight = new AtomicBoolean(false);
+    private static WeakReference<DowntifyAutoService> liveInstance =
+        new WeakReference<>(null);
+
+    /** Ask a running Auto service (or start one) to rescan after mode sync. */
+    public static void requestLibraryRescan(android.content.Context context) {
+        DowntifyAutoService live = liveInstance.get();
+        if (live != null) {
+            live.requestScan(true);
+            return;
+        }
+        try {
+            context
+                .getApplicationContext()
+                .startService(
+                    new Intent(context, DowntifyAutoService.class)
+                );
+        } catch (Exception ignored) {
+            // Auto hosts bind the service; start may be restricted in background.
+        }
+    }
 
     @Override
     public void onCreate() {
         super.onCreate();
+        liveInstance = new WeakReference<>(this);
         setMediaNotificationProvider(new DefaultMediaNotificationProvider(this));
         player = new ExoPlayer.Builder(this)
             .setAudioAttributes(
@@ -229,6 +251,10 @@ public class DowntifyAutoService extends MediaLibraryService {
 
     @Override
     public void onDestroy() {
+        DowntifyAutoService current = liveInstance.get();
+        if (current == this) {
+            liveInstance = new WeakReference<>(null);
+        }
         scanExecutor.shutdownNow();
         if (session != null) {
             session.release();
@@ -255,14 +281,44 @@ public class DowntifyAutoService extends MediaLibraryService {
             return;
         }
         if (!scanInFlight.compareAndSet(false, true)) return;
+        final AutoLibraryConfig config = AutoLibraryConfig.read(this);
         final File root = new File(
             EmbeddedServerPlugin.activeDownloadDir(this)
         );
         scanExecutor.execute(() -> {
             try {
-                LibrarySnapshot next = LibrarySnapshot.scan(root, this);
+                LibrarySnapshot next;
+                if (config.needsUiSync()) {
+                    next = LibrarySnapshot.emptyWithError(
+                        "Open Downtify on this phone once so Android Auto can use your Local or Server connection."
+                    );
+                } else if (config.isBrokenServerMode()) {
+                    next = LibrarySnapshot.emptyWithError(
+                        "Server mode is selected but no server URL is saved. Open Downtify → Settings and connect to your server."
+                    );
+                } else if (config.isServerMode()) {
+                    next = LibrarySnapshot.scanRemote(config, this);
+                } else {
+                    next = LibrarySnapshot.scanLocal(root, this);
+                }
                 snapshot = next;
                 notifyLibraryUpdated();
+            } catch (Exception error) {
+                if (
+                    snapshot.createdAtMs == 0 ||
+                    config.isServerMode() ||
+                    config.isBrokenServerMode() ||
+                    config.needsUiSync()
+                ) {
+                    snapshot = LibrarySnapshot.emptyWithError(
+                        config.isServerMode() || config.isBrokenServerMode()
+                            ? "Could not load server library. Open Downtify, confirm Server mode, and stay signed in."
+                            : config.needsUiSync()
+                                ? "Open Downtify on this phone once so Android Auto can use your Local or Server connection."
+                                : "Could not scan on-device library."
+                    );
+                    notifyLibraryUpdated();
+                }
             } finally {
                 scanInFlight.set(false);
             }
@@ -548,58 +604,134 @@ public class DowntifyAutoService extends MediaLibraryService {
 
         @NonNull
         @Override
+        public ListenableFuture<MediaSession.MediaItemsWithStartPosition> onSetMediaItems(
+            @NonNull MediaSession session,
+            @NonNull MediaSession.ControllerInfo controller,
+            @NonNull List<MediaItem> mediaItems,
+            int startIndex,
+            long startPositionMs
+        ) {
+            List<MediaItem> resolved = resolvePlayableMediaItems(mediaItems);
+            int index = startIndex;
+            if (index < 0 || index >= resolved.size()) index = 0;
+            return Futures.immediateFuture(
+                new MediaSession.MediaItemsWithStartPosition(
+                    resolved,
+                    index,
+                    startPositionMs
+                )
+            );
+        }
+
+        @NonNull
+        @Override
         public ListenableFuture<List<MediaItem>> onAddMediaItems(
             @NonNull MediaSession session,
             @NonNull MediaSession.ControllerInfo controller,
             @NonNull List<MediaItem> mediaItems
         ) {
-            List<MediaItem> playable = new ArrayList<>();
-            LibrarySnapshot current = library();
-            boolean enableShuffle = false;
-            for (MediaItem item : mediaItems) {
-                String id = item.mediaId;
-                if (id == null) continue;
-                if (SHUFFLE_ID.equals(id)) {
-                    List<Track> shuffled = new ArrayList<>(current.tracks);
-                    Collections.shuffle(shuffled);
-                    playable.addAll(playableTracks(shuffled));
-                    enableShuffle = true;
-                    continue;
-                }
-                if (id.startsWith(SHUFFLE_CONTEXT_PREFIX)) {
-                    String target = id.substring(SHUFFLE_CONTEXT_PREFIX.length());
-                    List<Track> contextTracks = tracksForBrowseId(current, target);
-                    List<Track> shuffled = new ArrayList<>(contextTracks);
-                    Collections.shuffle(shuffled);
-                    playable.addAll(playableTracks(shuffled));
-                    enableShuffle = true;
-                    continue;
-                }
-                Track track = current.byId.get(id);
-                if (track != null) {
-                    playable.add(track.toPlayableItem());
-                    continue;
-                }
-                if (RECENT_PLAYED_ID.equals(id)) {
-                    playable.addAll(recentPlayedItems());
-                    continue;
-                }
-                List<Track> contextTracks = tracksForBrowseId(current, id);
-                if (!contextTracks.isEmpty()) {
-                    playable.addAll(playableTracks(contextTracks));
-                } else if (item.localConfiguration != null) {
-                    playable.add(item);
-                }
-            }
-            final boolean shuffle = enableShuffle;
-            mainHandler.post(() -> {
-                ExoPlayer currentPlayer = player;
-                if (currentPlayer != null) {
-                    currentPlayer.setShuffleModeEnabled(shuffle);
-                }
-            });
-            return Futures.immediateFuture(playable);
+            return Futures.immediateFuture(resolvePlayableMediaItems(mediaItems));
         }
+    }
+
+    private List<MediaItem> resolvePlayableMediaItems(List<MediaItem> mediaItems) {
+        List<MediaItem> playable = new ArrayList<>();
+        LibrarySnapshot current = library();
+        boolean enableShuffle = false;
+        for (MediaItem item : mediaItems) {
+            String id = item.mediaId;
+            if (id == null) continue;
+            String shuffleTarget = shuffleTargetFor(id);
+            if (
+                shuffleTarget == null &&
+                item.localConfiguration != null
+            ) {
+                shuffleTarget = shuffleTargetFromUri(item.localConfiguration.uri);
+            }
+            if (shuffleTarget != null) {
+                List<Track> source = SHUFFLE_ID.equals(shuffleTarget)
+                    ? current.tracks
+                    : tracksForBrowseId(current, shuffleTarget);
+                List<Track> shuffled = new ArrayList<>(source);
+                Collections.shuffle(shuffled);
+                playable.addAll(playableTracks(shuffled));
+                enableShuffle = true;
+                continue;
+            }
+            Track track = current.byId.get(id);
+            if (track != null) {
+                playable.add(track.toPlayableItem());
+                continue;
+            }
+            if (RECENT_PLAYED_ID.equals(id)) {
+                playable.addAll(recentPlayedItems());
+                continue;
+            }
+            List<Track> contextTracks = tracksForBrowseId(current, id);
+            if (!contextTracks.isEmpty()) {
+                // Playing an album / artist / genre folder should shuffle that
+                // collection — not only the global "Shuffle all" action.
+                boolean scoped =
+                    id.startsWith(ARTIST_PREFIX) ||
+                    id.startsWith(ALBUM_PREFIX) ||
+                    id.startsWith(GENRE_PREFIX);
+                List<Track> ordered = new ArrayList<>(contextTracks);
+                if (scoped) {
+                    Collections.shuffle(ordered);
+                    enableShuffle = true;
+                }
+                playable.addAll(playableTracks(ordered));
+            } else if (
+                item.localConfiguration != null &&
+                !isShuffleActionUri(item.localConfiguration.uri)
+            ) {
+                playable.add(item);
+            }
+        }
+        final boolean shuffle = enableShuffle;
+        mainHandler.post(() -> {
+            ExoPlayer currentPlayer = player;
+            if (currentPlayer != null) {
+                currentPlayer.setShuffleModeEnabled(shuffle);
+            }
+        });
+        return playable;
+    }
+
+    /**
+     * @return {@link #SHUFFLE_ID} for library-wide shuffle, a browse id for
+     * scoped shuffle, or null when the media id is not a shuffle action.
+     */
+    @Nullable
+    private static String shuffleTargetFor(String mediaId) {
+        if (SHUFFLE_ID.equals(mediaId)) return SHUFFLE_ID;
+        if (mediaId != null && mediaId.startsWith(SHUFFLE_CONTEXT_PREFIX)) {
+            return mediaId.substring(SHUFFLE_CONTEXT_PREFIX.length());
+        }
+        return null;
+    }
+
+    @Nullable
+    private static String shuffleTargetFromUri(@Nullable Uri uri) {
+        if (!isShuffleActionUri(uri)) return null;
+        String path = uri.getLastPathSegment();
+        if (path == null || path.isEmpty() || "all".equals(path)) {
+            return SHUFFLE_ID;
+        }
+        return Uri.decode(path);
+    }
+
+    private static boolean isShuffleActionUri(@Nullable Uri uri) {
+        return uri != null &&
+        "downtify".equals(uri.getScheme()) &&
+        "shuffle".equals(uri.getHost());
+    }
+
+    private static Uri shuffleActionUri(@Nullable String browseId) {
+        if (browseId == null || browseId.isEmpty()) {
+            return Uri.parse("downtify://shuffle/all");
+        }
+        return Uri.parse("downtify://shuffle/" + Uri.encode(browseId));
     }
 
     private static List<Track> tracksForBrowseId(
@@ -723,10 +855,16 @@ public class DowntifyAutoService extends MediaLibraryService {
         }
         if (mediaId.startsWith(SHUFFLE_CONTEXT_PREFIX)) {
             String target = mediaId.substring(SHUFFLE_CONTEXT_PREFIX.length());
+            MediaItem action = shuffleActionFor(target, library());
+            // Preserve the exact media id (includes shuffle prefix).
             return playableAction(
                 mediaId,
-                "Shuffle",
-                "Shuffle this collection",
+                action.mediaMetadata.title == null
+                    ? "Shuffle"
+                    : action.mediaMetadata.title.toString(),
+                action.mediaMetadata.subtitle == null
+                    ? null
+                    : action.mediaMetadata.subtitle.toString(),
                 artUriForBrowseId(library(), target),
                 artDataForBrowseId(library(), target)
             );
@@ -856,11 +994,30 @@ public class DowntifyAutoService extends MediaLibraryService {
         if (ROOT_ID.equals(parentId)) {
             List<MediaItem> roots = new ArrayList<>();
             if (current.tracks.isEmpty()) {
+                AutoLibraryConfig cfg = AutoLibraryConfig.read(this);
+                String title;
+                String subtitle;
+                if (current.errorMessage != null) {
+                    title = "Library unavailable";
+                    subtitle = current.errorMessage;
+                } else if (cfg.needsUiSync()) {
+                    title = "Connect Downtify";
+                    subtitle =
+                        "Open Downtify on this phone once so Android Auto can use your Local or Server connection.";
+                } else if (cfg.isServerMode()) {
+                    title = "No server tracks yet";
+                    subtitle =
+                        "Android Auto uses your Downtify Server connection. Open the app, stay signed in, and wait for the library to load.";
+                } else {
+                    title = "No on-device tracks yet";
+                    subtitle =
+                        "Android Auto uses On-device mode music from this phone. Switch connection mode in Downtify settings, or wait for a local scan.";
+                }
                 roots.add(
                     browsable(
                         LISTEN_ID,
-                        "No local tracks yet",
-                        "Android Auto reads on-device music. Use Downtify in On-device mode, or wait for a local scan to finish.",
+                        title,
+                        subtitle,
                         false,
                         MediaMetadata.MEDIA_TYPE_FOLDER_MIXED,
                         CONTENT_STYLE_LIST
@@ -1085,10 +1242,22 @@ public class DowntifyAutoService extends MediaLibraryService {
     }
 
     private MediaItem shuffleActionFor(String browseId, LibrarySnapshot current) {
+        String title = "Shuffle";
+        String subtitle = "Shuffle this collection";
+        if (browseId.startsWith(ALBUM_PREFIX)) {
+            title = "Shuffle album";
+            subtitle = "Play this album shuffled";
+        } else if (browseId.startsWith(ARTIST_PREFIX)) {
+            title = "Shuffle artist";
+            subtitle = "Play this artist's tracks shuffled";
+        } else if (browseId.startsWith(GENRE_PREFIX)) {
+            title = "Shuffle genre";
+            subtitle = "Play this genre shuffled";
+        }
         return playableAction(
             SHUFFLE_CONTEXT_PREFIX + browseId,
-            "Shuffle",
-            "Shuffle this collection",
+            title,
+            subtitle,
             artUriForBrowseId(current, browseId),
             artDataForBrowseId(current, browseId)
         );
@@ -1190,8 +1359,15 @@ public class DowntifyAutoService extends MediaLibraryService {
             .setExtras(extras);
         if (subtitle != null) metadata.setSubtitle(subtitle);
         applyArtwork(metadata, artworkUri, artworkData);
+        String shuffleTarget = shuffleTargetFor(mediaId);
+        Uri actionUri = shuffleActionUri(
+            shuffleTarget == null || SHUFFLE_ID.equals(shuffleTarget)
+                ? null
+                : shuffleTarget
+        );
         return new MediaItem.Builder()
             .setMediaId(mediaId)
+            .setUri(actionUri)
             .setMediaMetadata(metadata.build())
             .build();
     }
@@ -1299,11 +1475,12 @@ public class DowntifyAutoService extends MediaLibraryService {
         }
     }
 
-    private static String trackMediaId(File file) {
+    private static String trackMediaId(String key) {
+        String source = key == null ? "" : key;
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-256");
             byte[] hash = digest.digest(
-                file.getAbsolutePath().getBytes(StandardCharsets.UTF_8)
+                source.getBytes(StandardCharsets.UTF_8)
             );
             StringBuilder hex = new StringBuilder(16);
             for (int i = 0; i < 8; i++) {
@@ -1311,9 +1488,12 @@ public class DowntifyAutoService extends MediaLibraryService {
             }
             return TRACK_PREFIX + hex;
         } catch (Exception ignored) {
-            return TRACK_PREFIX +
-            Integer.toHexString(file.getAbsolutePath().hashCode());
+            return TRACK_PREFIX + Integer.toHexString(source.hashCode());
         }
+    }
+
+    private static String trackMediaId(File file) {
+        return trackMediaId(file.getAbsolutePath());
     }
 
     @Nullable
@@ -1356,6 +1536,7 @@ public class DowntifyAutoService extends MediaLibraryService {
 
     private static final class Track {
 
+        @Nullable
         final File file;
         final Uri uri;
         final String mediaId;
@@ -1412,7 +1593,40 @@ public class DowntifyAutoService extends MediaLibraryService {
             title = AutoLibraryTags.prefer(tags.title, foundTitle);
             artist = AutoLibraryTags.prefer(tags.artist, foundArtist);
             album = AutoLibraryTags.prefer(tags.album, foundAlbum);
-            genre = AutoLibraryTags.displayGenre(tags.genre);
+            genre = AutoGenreBrowse.resolveBrowseGenre(
+                "",
+                AutoLibraryTags.displayGenre(tags.genre)
+            );
+        }
+
+        Track(
+            String relativeFile,
+            Uri uri,
+            String title,
+            String artist,
+            String album,
+            String genre,
+            long mtimeMs,
+            @Nullable Uri artworkUri
+        ) {
+            this.file = null;
+            this.uri = uri;
+            this.mediaId = trackMediaId("remote:" + relativeFile);
+            this.mtimeMs = mtimeMs;
+            this.artworkUri = artworkUri;
+            this.artworkData = null;
+            this.title = title == null || title.trim().isEmpty()
+                ? relativeFile
+                : title.trim();
+            this.artist = artist == null || artist.trim().isEmpty()
+                ? "Unknown artist"
+                : artist.trim();
+            this.album = album == null || album.trim().isEmpty()
+                ? "Unknown album"
+                : album.trim();
+            this.genre = genre == null || genre.trim().isEmpty()
+                ? AutoGenreBrowse.OTHER_GENRE
+                : genre.trim();
         }
 
         MediaItem toPlayableItem() {
@@ -1456,6 +1670,8 @@ public class DowntifyAutoService extends MediaLibraryService {
         final Map<String, List<Track>> byGenre;
         final Map<String, List<String>> artistIdsByLetter;
         final Map<String, List<String>> albumIdsByLetter;
+        @Nullable
+        final String errorMessage;
 
         LibrarySnapshot(
             long createdAtMs,
@@ -1474,7 +1690,8 @@ public class DowntifyAutoService extends MediaLibraryService {
             Map<String, List<Track>> byAlbum,
             Map<String, List<Track>> byGenre,
             Map<String, List<String>> artistIdsByLetter,
-            Map<String, List<String>> albumIdsByLetter
+            Map<String, List<String>> albumIdsByLetter,
+            @Nullable String errorMessage
         ) {
             this.createdAtMs = createdAtMs;
             this.tracks = tracks;
@@ -1493,11 +1710,16 @@ public class DowntifyAutoService extends MediaLibraryService {
             this.byGenre = byGenre;
             this.artistIdsByLetter = artistIdsByLetter;
             this.albumIdsByLetter = albumIdsByLetter;
+            this.errorMessage = errorMessage;
         }
 
         static LibrarySnapshot empty() {
+            return emptyWithError(null);
+        }
+
+        static LibrarySnapshot emptyWithError(@Nullable String errorMessage) {
             return new LibrarySnapshot(
-                0L,
+                errorMessage == null ? 0L : System.currentTimeMillis(),
                 Collections.emptyList(),
                 Collections.emptyList(),
                 Collections.emptyMap(),
@@ -1513,7 +1735,8 @@ public class DowntifyAutoService extends MediaLibraryService {
                 Collections.emptyMap(),
                 Collections.emptyMap(),
                 Collections.emptyMap(),
-                Collections.emptyMap()
+                Collections.emptyMap(),
+                errorMessage
             );
         }
 
@@ -1593,12 +1816,70 @@ public class DowntifyAutoService extends MediaLibraryService {
             return tracks.get(0).artworkData;
         }
 
-        static LibrarySnapshot scan(File root, DowntifyAutoService service) {
+        static LibrarySnapshot scanRemote(
+            AutoLibraryConfig config,
+            DowntifyAutoService service
+        ) throws Exception {
+            List<AutoRemoteLibrary.RemoteTrack> remote =
+                AutoRemoteLibrary.fetch(config);
+            List<Track> tracks = new ArrayList<>();
+            for (AutoRemoteLibrary.RemoteTrack item : remote) {
+                String genre = AutoGenreBrowse.resolveBrowseGenre(
+                    item.browseGenre,
+                    item.genre
+                );
+                Uri artUri = Uri.parse(config.coverUrl(item.file));
+                tracks.add(
+                    new Track(
+                        item.file,
+                        Uri.parse(config.downloadUrl(item.file)),
+                        item.title,
+                        item.artist,
+                        item.album,
+                        genre,
+                        item.mtimeMs,
+                        artUri
+                    )
+                );
+            }
+            return buildFromTracks(tracks);
+        }
+
+        static LibrarySnapshot scanLocal(File root, DowntifyAutoService service) {
             List<File> files = new ArrayList<>();
             if (root.isDirectory()) collectAudioFiles(root, files);
             files.sort(Comparator.comparing(File::getAbsolutePath));
 
             List<Track> tracks = new ArrayList<>();
+            for (File file : files) {
+                AutoLibraryTags.Tags tags = AutoLibraryTags.readTags(file);
+                File cover = folderCover(file);
+                byte[] artData = AutoArtwork.loadScaledJpeg(cover);
+                if (artData == null && tags.embeddedArt != null) {
+                    artData = AutoArtwork.scaleToJpeg(tags.embeddedArt);
+                    if (cover == null) {
+                        cover = service.cacheEmbeddedArt(file, tags.embeddedArt);
+                    }
+                } else if (cover == null && tags.embeddedArt != null) {
+                    cover = service.cacheEmbeddedArt(file, tags.embeddedArt);
+                }
+                Uri artUri = service.artworkUriFor(cover);
+                tracks.add(
+                    new Track(
+                        file,
+                        root,
+                        service.playbackUri(file),
+                        tags,
+                        artUri,
+                        artData
+                    )
+                );
+            }
+            return buildFromTracks(tracks);
+        }
+
+        static LibrarySnapshot buildFromTracks(List<Track> sourceTracks) {
+            List<Track> tracks = new ArrayList<>(sourceTracks);
             Map<String, Track> byId = new LinkedHashMap<>();
             Map<String, MediaItem> artistItems = new LinkedHashMap<>();
             Map<String, MediaItem> albumItems = new LinkedHashMap<>();
@@ -1614,28 +1895,7 @@ public class DowntifyAutoService extends MediaLibraryService {
             Map<String, List<String>> artistIdsByLetter = new LinkedHashMap<>();
             Map<String, List<String>> albumIdsByLetter = new LinkedHashMap<>();
 
-            for (File file : files) {
-                AutoLibraryTags.Tags tags = AutoLibraryTags.readTags(file);
-                File cover = folderCover(file);
-                byte[] artData = AutoArtwork.loadScaledJpeg(cover);
-                if (artData == null && tags.embeddedArt != null) {
-                    artData = AutoArtwork.scaleToJpeg(tags.embeddedArt);
-                    if (cover == null) {
-                        cover = service.cacheEmbeddedArt(file, tags.embeddedArt);
-                    }
-                } else if (cover == null && tags.embeddedArt != null) {
-                    cover = service.cacheEmbeddedArt(file, tags.embeddedArt);
-                }
-                Uri artUri = service.artworkUriFor(cover);
-                Track track = new Track(
-                    file,
-                    root,
-                    service.playbackUri(file),
-                    tags,
-                    artUri,
-                    artData
-                );
-                tracks.add(track);
+            for (Track track : tracks) {
                 byId.put(track.mediaId, track);
 
                 String artistId =
@@ -1653,16 +1913,24 @@ public class DowntifyAutoService extends MediaLibraryService {
                 byAlbum
                     .computeIfAbsent(albumId, ignored -> new ArrayList<>())
                     .add(track);
-                for (String genreName : AutoLibraryTags.splitGenres(track.genre)) {
-                    String genreId =
-                        GENRE_PREFIX + AutoBrowseHelpers.safeIdPart(genreName);
-                    if (genreId.equals(GENRE_PREFIX)) continue;
+                String genreName = track.genre == null || track.genre.trim().isEmpty()
+                    ? AutoGenreBrowse.OTHER_GENRE
+                    : track.genre.trim();
+                String genreId =
+                    GENRE_PREFIX + AutoBrowseHelpers.safeIdPart(genreName);
+                if (!genreId.equals(GENRE_PREFIX)) {
                     genreNames.putIfAbsent(genreId, genreName);
                     byGenre
                         .computeIfAbsent(genreId, ignored -> new ArrayList<>())
                         .add(track);
                 }
             }
+
+            byGenre = AutoGenreBrowse.filterSparseGenres(
+                byGenre,
+                genreNames,
+                GENRE_PREFIX + AutoBrowseHelpers.safeIdPart(AutoGenreBrowse.OTHER_GENRE)
+            );
 
             List<String> artistIds = new ArrayList<>(artistNames.keySet());
             artistIds.sort(
@@ -1932,7 +2200,8 @@ public class DowntifyAutoService extends MediaLibraryService {
                 byAlbum,
                 byGenre,
                 artistIdsByLetter,
-                albumIdsByLetter
+                albumIdsByLetter,
+                null
             );
         }
 

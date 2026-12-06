@@ -22,6 +22,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(FolderPickerPlugin.class);
         registerPlugin(EmbeddedServerPlugin.class);
         registerPlugin(WidgetBridgePlugin.class);
+        registerPlugin(AutoBridgePlugin.class);
         super.onCreate(savedInstanceState);
         liveInstance = new WeakReference<>(this);
         // The embedded backend is started on demand by the web layer (only in

@@ -52,6 +52,13 @@ export function setConnectionMode(mode) {
   } catch {
     // ignore storage errors
   }
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(
+      new CustomEvent('downtify:connection-mode-changed', {
+        detail: { mode: normalized },
+      })
+    )
+  }
 }
 
 export function usesEmbeddedServer() {

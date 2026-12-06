@@ -3055,7 +3055,7 @@ async function onJellyfinConfigChange() {
 
 async function snapshotThenReload(mutate) {
   await API.snapshotProfile().catch(() => {})
-  mutate?.()
+  await mutate?.()
   if (isCapacitorNative()) {
     API.reconnectBackend()
     window.location.reload()
@@ -3067,9 +3067,23 @@ async function snapshotThenReload(mutate) {
 function selectConnectionMode(mode) {
   const normalized = mode === 'server' ? 'server' : 'device'
   if (connectionMode.value === normalized) return
-  void snapshotThenReload(() => {
+  void snapshotThenReload(async () => {
     connectionMode.value = normalized
     setConnectionMode(normalized)
+    // Persist Local/Server to native Auto prefs before reload, otherwise Auto
+    // can keep browsing the previous library source.
+    try {
+      const { autoLibrarySourcePayload } = await import(
+        '../model/autoLibraryBridge.js'
+      )
+      const { Capacitor, registerPlugin } = await import('@capacitor/core')
+      if (Capacitor.isNativePlatform()) {
+        const AutoBridge = registerPlugin('AutoBridge')
+        await AutoBridge.syncLibrarySource(autoLibrarySourcePayload())
+      }
+    } catch {
+      // Web preview / plugin not ready.
+    }
   })
 }
 
