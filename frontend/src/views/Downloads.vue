@@ -89,18 +89,30 @@
               <LibraryArtistMonitor :artist-name="selectedArtist.name" />
             </div>
           </div>
-          <div class="library-drill-main">
-            <h2 class="library-drill-title">
-              {{ selectedArtist.name }}
-            </h2>
-            <p class="library-drill-meta">
-              {{
-                t('library.artistMeta', {
-                  tracks: selectedArtist.files.length,
-                  albums: selectedArtist.albumCount,
-                })
-              }}
-            </p>
+          <div class="library-drill-main library-drill-main-with-play">
+            <div class="min-w-0">
+              <h2 class="library-drill-title">
+                {{ selectedArtist.name }}
+              </h2>
+              <p class="library-drill-meta">
+                {{
+                  t('library.artistMeta', {
+                    tracks: selectedArtist.files.length,
+                    albums: selectedArtist.albumCount,
+                  })
+                }}
+              </p>
+            </div>
+            <button
+              v-if="selectedArtist.files.length"
+              type="button"
+              class="library-drill-play"
+              :title="t('player.playAll')"
+              @click="playArtist(selectedArtist)"
+            >
+              <Icon icon="clarity:play-line" class="h-4 w-4 shrink-0" />
+              <span>{{ t('player.playAll') }}</span>
+            </button>
           </div>
           <div class="artist-detail-tabs" role="tablist">
             <button
@@ -1932,12 +1944,20 @@ onUnmounted(() => {
   @apply min-w-0 w-full;
 }
 
+.library-drill-main-with-play {
+  @apply flex items-center justify-between gap-3;
+}
+
 .library-drill-title {
   @apply text-base font-semibold leading-snug sm:text-lg;
 }
 
 .library-drill-meta {
   @apply mt-0.5 text-xs text-base-content/50;
+}
+
+.library-drill-play {
+  @apply btn btn-primary btn-sm inline-flex h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 sm:px-4;
 }
 
 .library-drill-actions {

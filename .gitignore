@@ -16,6 +16,9 @@ docker/
 .local-dev/
 .local-secrets/
 
+# Local rebuild notes (keep off GitHub)
+update.md
+
 # Built mobile packages (attached to GitHub releases instead)
 frontend/dist/*.apk
 
