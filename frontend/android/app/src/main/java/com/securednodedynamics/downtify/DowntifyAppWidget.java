@@ -11,11 +11,13 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 import android.graphics.RectF;
+import android.graphics.Shader;
 import android.net.Uri;
 import android.os.Build;
 import android.support.v4.media.session.PlaybackStateCompat;
@@ -40,10 +42,10 @@ import java.util.concurrent.Executors;
  */
 public class DowntifyAppWidget extends AppWidgetProvider {
 
-    private static final int DEFAULT_BG = 0xFF191414;
+    private static final int DEFAULT_BG = 0xFF121212;
     private static final int COVER_SIZE_PX = 360;
     private static final float COVER_RADIUS_DP = 14f;
-    private static final float CARD_RADIUS_DP = 20f;
+    private static final float CARD_RADIUS_DP = 24f;
 
     private static final ExecutorService COVER_EXEC =
         Executors.newSingleThreadExecutor();
@@ -149,9 +151,15 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         );
 
         if (title == null || title.trim().isEmpty()) {
-            title = hasTrack ? "Unknown track" : "Nothing playing";
+            title = hasTrack
+                ? "Unknown track"
+                : context.getString(R.string.widget_nothing_playing);
         }
-        if (artist == null) artist = "";
+        if (artist == null || artist.trim().isEmpty()) {
+            artist = hasTrack
+                ? ""
+                : context.getString(R.string.widget_idle_subtitle);
+        }
         views.setTextViewText(R.id.widget_title, title);
         views.setTextViewText(R.id.widget_artist, artist);
 
@@ -160,12 +168,12 @@ public class DowntifyAppWidget extends AppWidgetProvider {
             playing ? R.drawable.ic_widget_pause : R.drawable.ic_widget_play
         );
 
-        Bitmap bg = roundedColorBitmap(
+        Bitmap bg = roundedCardBitmap(
             context,
             bgColor,
             CARD_RADIUS_DP,
-            480,
-            200
+            520,
+            220
         );
         if (bg != null) {
             views.setImageViewBitmap(R.id.widget_bg, bg);
@@ -200,7 +208,12 @@ public class DowntifyAppWidget extends AppWidgetProvider {
             views.setImageViewBitmap(R.id.widget_cover, coverBitmap);
             applyPaletteBackground(context, manager, appWidgetId, views, coverBitmap);
         } else {
-            views.setImageViewResource(R.id.widget_cover, R.mipmap.ic_launcher);
+            Bitmap fallback = roundedLauncherFallback(context);
+            if (fallback != null) {
+                views.setImageViewBitmap(R.id.widget_cover, fallback);
+            } else {
+                views.setImageViewResource(R.id.widget_cover, R.mipmap.ic_launcher);
+            }
             manager.updateAppWidget(appWidgetId, views);
         }
 
@@ -223,12 +236,12 @@ public class DowntifyAppWidget extends AppWidgetProvider {
                     .edit()
                     .putInt("bg_color", tint)
                     .apply();
-                Bitmap tintBg = roundedColorBitmap(
+                Bitmap tintBg = roundedCardBitmap(
                     context,
                     tint,
                     CARD_RADIUS_DP,
-                    480,
-                    200
+                    520,
+                    220
                 );
                 if (tintBg != null) {
                     coverViews.setImageViewBitmap(R.id.widget_bg, tintBg);
@@ -250,12 +263,12 @@ public class DowntifyAppWidget extends AppWidgetProvider {
     ) {
         int tint = extractBackgroundColor(coverBitmap);
         WidgetSnapshot.prefs(context).edit().putInt("bg_color", tint).apply();
-        Bitmap tintBg = roundedColorBitmap(
+        Bitmap tintBg = roundedCardBitmap(
             context,
             tint,
             CARD_RADIUS_DP,
-            480,
-            200
+            520,
+            220
         );
         if (tintBg != null) {
             views.setImageViewBitmap(R.id.widget_bg, tintBg);
@@ -365,6 +378,26 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         context.startActivity(launch);
     }
 
+    private static Bitmap roundedLauncherFallback(Context context) {
+        try {
+            Bitmap raw = BitmapFactory.decodeResource(
+                context.getResources(),
+                R.mipmap.ic_launcher
+            );
+            if (raw == null) return null;
+            Bitmap scaled = Bitmap.createScaledBitmap(
+                raw,
+                COVER_SIZE_PX,
+                COVER_SIZE_PX,
+                true
+            );
+            if (scaled != raw) raw.recycle();
+            return roundCorners(context, scaled, COVER_RADIUS_DP);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     private static Bitmap decodeCoverFile(Context context, File file) {
         if (file == null || !file.isFile()) return null;
         try {
@@ -419,7 +452,7 @@ public class DowntifyAppWidget extends AppWidgetProvider {
             if (color == 0) color = palette.getVibrantColor(0);
             if (color == 0) color = palette.getMutedColor(0);
             if (color == 0) color = palette.getDarkMutedColor(DEFAULT_BG);
-            return blendTowardBlack(color, 0.38f);
+            return blendTowardBlack(color, 0.28f);
         } catch (Exception ignored) {
             return DEFAULT_BG;
         }
@@ -430,6 +463,14 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         int r = Math.round(Color.red(color) * (1f - t));
         int g = Math.round(Color.green(color) * (1f - t));
         int b = Math.round(Color.blue(color) * (1f - t));
+        return Color.rgb(r, g, b);
+    }
+
+    private static int lighten(int color, float amount) {
+        float t = Math.max(0f, Math.min(1f, amount));
+        int r = Math.round(Color.red(color) + (255 - Color.red(color)) * t);
+        int g = Math.round(Color.green(color) + (255 - Color.green(color)) * t);
+        int b = Math.round(Color.blue(color) + (255 - Color.blue(color)) * t);
         return Color.rgb(r, g, b);
     }
 
@@ -462,7 +503,7 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         return output;
     }
 
-    private static Bitmap roundedColorBitmap(
+    private static Bitmap roundedCardBitmap(
         Context context,
         int color,
         float radiusDp,
@@ -473,6 +514,10 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         int width = Math.max(1, Math.round(widthDp * density));
         int height = Math.max(1, Math.round(heightDp * density));
         float radius = radiusDp * density;
+        int base = color | 0xFF000000;
+        int top = lighten(base, 0.16f);
+        int bottom = blendTowardBlack(base, 0.22f);
+
         Bitmap bitmap = Bitmap.createBitmap(
             width,
             height,
@@ -480,12 +525,43 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         );
         Canvas canvas = new Canvas(bitmap);
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        paint.setColor(color | 0xFF000000);
+        RectF rect = new RectF(0, 0, width, height);
+        paint.setShader(
+            new LinearGradient(
+                0,
+                0,
+                width * 0.15f,
+                height,
+                top,
+                bottom,
+                Shader.TileMode.CLAMP
+            )
+        );
+        canvas.drawRoundRect(rect, radius, radius, paint);
+
+        // Soft top highlight for a glassier card edge.
+        Paint shine = new Paint(Paint.ANTI_ALIAS_FLAG);
+        shine.setShader(
+            new LinearGradient(
+                0,
+                0,
+                0,
+                height * 0.45f,
+                Color.argb(48, 255, 255, 255),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        );
+        canvas.drawRoundRect(rect, radius, radius, shine);
+
+        // Subtle brand-green edge accent on the left.
+        Paint accent = new Paint(Paint.ANTI_ALIAS_FLAG);
+        accent.setColor(Color.argb(70, 46, 204, 113));
         canvas.drawRoundRect(
-            new RectF(0, 0, width, height),
+            new RectF(0, 0, Math.max(radius, density * 5f), height),
             radius,
             radius,
-            paint
+            accent
         );
         return bitmap;
     }
