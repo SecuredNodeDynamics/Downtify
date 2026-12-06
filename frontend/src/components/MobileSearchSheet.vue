@@ -15,8 +15,10 @@
             :placeholder="placeholder"
             :submit-icon="'search'"
             :submit-disabled="!canSubmit"
+            :show-recent="!isPlayerSearch"
             @submit="submit"
             @clear="onClear"
+            @select-recent="onSelectRecent"
           />
         </form>
         <p v-if="isPlayerSearch" class="mt-2 text-xs text-base-content/50">
@@ -40,6 +42,7 @@ import { useRoute } from 'vue-router'
 import router from '../router'
 import { useMobileSearch } from '../model/mobileSearch'
 import { useSearchManager } from '../model/search'
+import { rememberSearch } from '../model/searchHistory'
 import { buildSearchRoute } from '../model/searchNavigation'
 import { useI18n } from '../i18n'
 import SearchField from './SearchField.vue'
@@ -89,8 +92,16 @@ function submit() {
 
   if (!sm.isValidSearch(value) && !sm.isValidURL(value)) return
 
+  rememberSearch(value)
   close()
   router.push(buildSearchRoute(value))
+}
+
+function onSelectRecent(item) {
+  const value = String(item?.query || '').trim()
+  if (!value) return
+  query.value = value
+  submit()
 }
 
 function syncQueryFromContext() {

@@ -8,8 +8,10 @@
     :submit-disabled="dm.loading.value || !canSubmit"
     :submit-loading="dm.loading.value"
     :keep-visible-on-focus="keepVisibleOnFocus"
+    :show-recent="true"
     @update:model-value="sm.searchTerm.value = $event"
     @submit="lookUp(sm.searchTerm.value)"
+    @select-recent="onSelectRecent"
   />
 </template>
 
@@ -19,6 +21,7 @@ import { ref, computed, onBeforeUnmount } from 'vue'
 import router from '../router'
 import { useSearchManager } from '../model/search'
 import { useDownloadManager } from '../model/download'
+import { rememberSearch } from '../model/searchHistory'
 import { buildSearchRoute } from '../model/searchNavigation'
 import { useI18n } from '../i18n'
 import SearchField from './SearchField.vue'
@@ -59,6 +62,13 @@ function lookUp(query) {
   const trimmed = query?.trim()
   if (!trimmed) return
   if (!sm.isValidSearch(trimmed) && !sm.isValidURL(trimmed)) return
+  rememberSearch(trimmed)
   router.push(buildSearchRoute(trimmed))
+}
+
+function onSelectRecent(item) {
+  const query = String(item?.query || '').trim()
+  if (!query) return
+  lookUp(query)
 }
 </script>

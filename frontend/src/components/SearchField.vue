@@ -1,5 +1,5 @@
 <template>
-  <div class="relative min-w-0" :class="rootClass">
+  <div ref="rootRef" class="relative min-w-0" :class="rootClass">
     <input
       :id="inputId"
       ref="inputRef"
@@ -16,7 +16,10 @@
       :disabled="disabled"
       class="input-modern w-full"
       :class="[sizeClasses.input, sizeClasses.inputPad]"
+      :aria-expanded="showRecent && popupOpen ? 'true' : undefined"
+      :aria-controls="showRecent ? recentListId : undefined"
       @input="onInput"
+      @keydown="onKeydown"
       @keyup.enter="onEnter"
       @focus="onFocus"
       @blur="onBlur"
@@ -50,11 +53,71 @@
       />
       <Icon v-else icon="clarity:search-line" class="h-4 w-4" />
     </button>
+
+    <div
+      v-if="showRecent && popupOpen && recentItems.length"
+      :id="recentListId"
+      class="absolute left-0 right-0 top-full z-40 mt-2 overflow-hidden rounded-2xl border border-white/10 bg-base-100 p-2 shadow-xl"
+      role="listbox"
+      :aria-label="t('search.recentTitle')"
+      @mousedown.prevent
+    >
+      <div class="mb-1 flex items-center justify-between gap-2 px-2 py-1">
+        <p
+          class="text-[11px] font-semibold uppercase tracking-wider text-base-content/40"
+        >
+          {{ t('search.recentTitle') }}
+        </p>
+        <button
+          type="button"
+          class="rounded-lg px-2 py-1 text-[11px] font-medium text-base-content/50 transition hover:bg-white/5 hover:text-base-content"
+          @click="onClearRecent"
+        >
+          {{ t('search.clearRecent') }}
+        </button>
+      </div>
+      <ul class="space-y-0.5">
+        <li
+          v-for="item in recentItems"
+          :key="item.query"
+          class="flex items-center gap-1"
+        >
+          <button
+            type="button"
+            class="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-2 py-2 text-left transition hover:bg-white/5"
+            role="option"
+            @click="onSelectRecent(item)"
+          >
+            <span
+              class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary"
+            >
+              <Icon :icon="iconForType(item.type)" class="h-4 w-4" />
+            </span>
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-sm font-semibold">
+                {{ item.label }}
+              </span>
+              <span class="block truncate text-[11px] text-base-content/45">
+                {{ typeLabel(item.type) }}
+              </span>
+            </span>
+          </button>
+          <button
+            type="button"
+            class="mr-1 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-base-content/35 transition hover:bg-white/5 hover:text-base-content/70"
+            :aria-label="t('search.removeRecent')"
+            @click="onRemoveRecent(item)"
+          >
+            <Icon icon="clarity:times-line" class="h-3.5 w-3.5" />
+          </button>
+        </li>
+      </ul>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Icon } from '@iconify/vue'
 import { useI18n } from '/src/i18n'
 import {
@@ -62,6 +125,11 @@ import {
   isFieldHiddenByKeyboard,
   shouldTrackFieldVisibility,
 } from '/src/model/searchFieldVisibility'
+import {
+  clearRecentSearches,
+  getRecentSearches,
+  removeRecentSearch,
+} from '/src/model/searchHistory'
 
 const props = defineProps({
   modelValue: {
@@ -141,14 +209,29 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  showRecent: {
+    type: Boolean,
+    default: false,
+  },
 })
 
-const emit = defineEmits(['update:modelValue', 'submit', 'clear'])
+const emit = defineEmits([
+  'update:modelValue',
+  'submit',
+  'clear',
+  'select-recent',
+])
 
 const { t } = useI18n()
+const rootRef = ref(null)
 const inputRef = ref(null)
+const popupOpen = ref(false)
+const recentItems = ref([])
+const recentListId = `search-recent-${Math.random().toString(36).slice(2, 9)}`
 const retryTimers = []
 let viewportResizeCleanup = null
+let blurCloseTimer = 0
+let outsideClickCleanup = null
 
 const hasText = computed(() => Boolean(String(props.modelValue || '').trim()))
 const showClear = computed(() => hasText.value && !props.submitLoading)
@@ -178,8 +261,74 @@ const sizeClasses = computed(() => {
   }
 })
 
+function iconForType(type) {
+  if (type === 'artist') return 'clarity:user-line'
+  if (type === 'album') return 'clarity:album-line'
+  if (type === 'track') return 'clarity:music-note-line'
+  if (type === 'playlist') return 'clarity:list-line'
+  return 'clarity:search-line'
+}
+
+function typeLabel(type) {
+  if (type === 'artist') return t('search.artistType')
+  if (type === 'album') return t('search.albumType')
+  if (type === 'track') return t('search.trackType')
+  if (type === 'playlist') return t('search.playlistType')
+  return t('search.recentQuery')
+}
+
+function refreshRecentItems() {
+  recentItems.value = props.showRecent ? getRecentSearches() : []
+}
+
+function openRecentPopup() {
+  if (!props.showRecent) return
+  refreshRecentItems()
+  if (!recentItems.value.length) {
+    popupOpen.value = false
+    return
+  }
+  // Show on focus even when the field already has the current query — users
+  // clicking the bar expect the recent list. Hide as soon as they type a
+  // different value (handled in onInput).
+  popupOpen.value = true
+  bindOutsideClick()
+}
+
+function closeRecentPopup() {
+  popupOpen.value = false
+  unbindOutsideClick()
+  if (blurCloseTimer) {
+    window.clearTimeout(blurCloseTimer)
+    blurCloseTimer = 0
+  }
+}
+
+function bindOutsideClick() {
+  if (typeof document === 'undefined' || outsideClickCleanup) return
+  const onPointerDown = (event) => {
+    const root = rootRef.value
+    if (!root || root.contains(event.target)) return
+    closeRecentPopup()
+  }
+  document.addEventListener('pointerdown', onPointerDown)
+  outsideClickCleanup = () => {
+    document.removeEventListener('pointerdown', onPointerDown)
+    outsideClickCleanup = null
+  }
+}
+
+function unbindOutsideClick() {
+  if (outsideClickCleanup) outsideClickCleanup()
+}
+
 function onInput(event) {
-  emit('update:modelValue', event.target.value)
+  const value = event.target.value
+  emit('update:modelValue', value)
+  if (props.showRecent) {
+    // Hide once the user starts typing a new query.
+    closeRecentPopup()
+  }
 }
 
 function dismissKeyboard() {
@@ -197,6 +346,10 @@ function clear() {
   emit('update:modelValue', '')
   emit('clear')
   dismissKeyboard()
+  // After clearing, re-open recent searches if any remain.
+  if (props.showRecent) {
+    window.setTimeout(openRecentPopup, 0)
+  }
 }
 
 function onActionPointerDown(event) {
@@ -215,11 +368,33 @@ function onAction() {
 
 function onEnter() {
   if (hasText.value && props.submitDisabled) return
-  if (hasText.value) {
-    emit('submit')
-    return
-  }
+  closeRecentPopup()
   emit('submit')
+}
+
+function onKeydown(event) {
+  if (event.key === 'Escape' && popupOpen.value) {
+    event.preventDefault()
+    closeRecentPopup()
+  }
+}
+
+function onSelectRecent(item) {
+  const query = String(item?.query || '').trim()
+  if (!query) return
+  emit('update:modelValue', query)
+  closeRecentPopup()
+  emit('select-recent', item)
+}
+
+function onRemoveRecent(item) {
+  recentItems.value = removeRecentSearch(item?.query)
+  if (!recentItems.value.length) closeRecentPopup()
+}
+
+function onClearRecent() {
+  recentItems.value = clearRecentSearches()
+  closeRecentPopup()
 }
 
 function ensureFieldVisible() {
@@ -259,6 +434,15 @@ function clearVisibilityWatchers() {
 
 function onFocus() {
   if (typeof window === 'undefined') return
+
+  if (props.showRecent) {
+    if (blurCloseTimer) {
+      window.clearTimeout(blurCloseTimer)
+      blurCloseTimer = 0
+    }
+    openRecentPopup()
+  }
+
   if (
     !shouldTrackFieldVisibility({
       enabled: props.keepVisibleOnFocus,
@@ -286,13 +470,28 @@ function onFocus() {
 
 function onBlur() {
   clearVisibilityWatchers()
+  if (!props.showRecent) return
+  // Delay so a click on a recent row (mousedown.prevent + click) can fire first.
+  blurCloseTimer = window.setTimeout(() => {
+    closeRecentPopup()
+  }, 150)
 }
 
-onBeforeUnmount(clearVisibilityWatchers)
+watch(
+  () => props.showRecent,
+  (enabled) => {
+    if (!enabled) closeRecentPopup()
+  }
+)
+
+onBeforeUnmount(() => {
+  clearVisibilityWatchers()
+  closeRecentPopup()
+})
 
 function focus(options) {
   inputRef.value?.focus(options)
 }
 
-defineExpose({ focus, inputRef })
+defineExpose({ focus, inputRef, refreshRecentItems })
 </script>

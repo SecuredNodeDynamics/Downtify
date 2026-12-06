@@ -453,7 +453,7 @@
   }
 
   .mobile-search-sheet {
-    @apply w-full max-w-none rounded-b-3xl border-0 bg-base-100 px-4 pb-4;
+    @apply w-full max-w-none overflow-visible rounded-b-3xl border-0 bg-base-100 px-4 pb-4;
     margin-top: 0;
     padding-top: 0.75rem;
     position: relative;
