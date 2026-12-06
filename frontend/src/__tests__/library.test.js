@@ -351,29 +351,52 @@ describe('library path helpers', () => {
     ])
   })
 
-  it('hides sparse genres with too few tracks or albums', () => {
+  it('hides sparse genres when folding is disabled', () => {
     const sparse = [
       { file: 'A/One/01.flac', browse_genre: 'Blues' },
       { file: 'A/One/02.flac', browse_genre: 'Blues' },
     ]
     expect(
-      groupGenres(sparse, 'Unknown', { minTracks: 5, minAlbums: 2 })
+      groupGenres(sparse, 'Unknown', {
+        minTracks: 5,
+        minAlbums: 2,
+        foldSparseIntoOther: false,
+      })
     ).toEqual([])
+  })
 
+  it('folds sparse parents into Other and keeps large parents', () => {
     const rich = [
-      { file: 'A/Album1/01.flac', browse_genre: 'Jazz' },
-      { file: 'A/Album1/02.flac', browse_genre: 'Jazz' },
-      { file: 'A/Album1/03.flac', browse_genre: 'Jazz' },
-      { file: 'B/Album2/01.flac', browse_genre: 'Jazz' },
-      { file: 'B/Album2/02.flac', browse_genre: 'Jazz' },
-      { file: 'C/Only/01.flac', browse_genre: 'Folk' },
+      { file: 'A/Album1/01.flac', browse_genre: 'Jazz', genre: 'Swing' },
+      { file: 'A/Album1/02.flac', browse_genre: 'Jazz', genre: 'Swing' },
+      { file: 'A/Album1/03.flac', browse_genre: 'Jazz', genre: 'Swing' },
+      { file: 'B/Album2/01.flac', browse_genre: 'Jazz', genre: 'Bebop' },
+      { file: 'B/Album2/02.flac', browse_genre: 'Jazz', genre: 'Bebop' },
+      { file: 'C/Only/01.flac', browse_genre: 'Folk', genre: 'Folk' },
     ]
     const genres = groupGenres(rich, 'Unknown', {
       minTracks: 5,
-      minAlbums: 2,
+      minAlbums: 0,
+      foldSparseIntoOther: true,
     })
-    expect(genres.map((genre) => genre.name)).toEqual(['Jazz'])
+    expect(genres.map((genre) => genre.name)).toEqual(['Jazz', 'Other'])
     expect(genres[0].files).toHaveLength(5)
+    expect(genres[1].files).toHaveLength(1)
+    expect(genres[1].subgenres).toContain('Folk')
+  })
+
+  it('maps raw micro-tags onto fixed browse parents before grouping', () => {
+    const items = Array.from({ length: 20 }, (_, index) => ({
+      file: `Artist/Album/${index}.flac`,
+      genre: 'Progressive Rock',
+    }))
+    const genres = groupGenres(items, 'Unknown', {
+      minTracks: 20,
+      minAlbums: 0,
+    })
+    expect(genres).toHaveLength(1)
+    expect(genres[0].name).toBe('Rock')
+    expect(genres[0].files).toHaveLength(20)
   })
 
   it('provides genre art fallbacks for browse categories', () => {

@@ -360,12 +360,13 @@ export default {
     artistRepairTab: 'Reparar artistas',
     genreTab: 'Gênero',
     genreSubtitle:
-      'Busque gêneros faltantes e organize sua biblioteca em uma lista curta de categorias no estilo Spotify.',
+      'Busque gêneros faltantes e organize sua biblioteca em cerca de 20 categorias no estilo Spotify (20+ faixas cada).',
     genreCategories: 'Categorias',
     genreUnknown: 'Faixas sem gênero',
     genreTagged: 'Faixas etiquetadas',
     genreCategory: 'Categoria',
     genreSubgenres: 'Subgêneros',
+    genreOther: 'Outros',
     genreEmpty:
       'Ainda não há categorias de gênero. Execute Atualizar gêneros após os downloads.',
     jellyfinTab: 'Jellyfin',

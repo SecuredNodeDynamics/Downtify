@@ -1218,7 +1218,7 @@
 
         <div
           v-if="genreBuckets.length"
-          class="mt-4 overflow-hidden rounded-2xl border border-white/10"
+          class="metadata-genre-panel mt-4 overflow-hidden rounded-2xl border border-white/10"
         >
           <div
             class="grid grid-cols-[minmax(0,1.4fr)_auto_auto] gap-2 border-b border-white/10 bg-base-100/60 px-4 py-2 text-[11px] font-semibold uppercase tracking-wider text-base-content/45"
@@ -1227,7 +1227,7 @@
             <span class="text-right">{{ t('search.tracksTag') }}</span>
             <span class="text-right">{{ t('metadata.genreSubgenres') }}</span>
           </div>
-          <ul class="divide-y divide-white/5">
+          <ul class="metadata-genre-list divide-y divide-white/5">
             <li
               v-for="genre in genreBuckets"
               :key="genre.name"
@@ -2155,7 +2155,13 @@ import {
   startLibraryGenreLookup,
   stopGenreWarmupPolling,
 } from '/src/model/genreRefresh'
-import { groupAlbums, groupArtists, groupGenres } from '/src/model/library'
+import { GENRE_MIN_TRACKS } from '/src/model/genreBrowse'
+import {
+  groupAlbums,
+  groupArtists,
+  groupGenres,
+  normalizeLibraryItem,
+} from '/src/model/library'
 import {
   getCachedLibraryItems,
   notifyLibraryChanged,
@@ -2334,8 +2340,10 @@ const genreBuckets = computed(() =>
   groupGenres(genreLibraryItems.value, genreUnknownLabel.value, {
     unknownArtist: t('common.unknownArtist'),
     includeUnknown: false,
-    minTracks: 1,
+    minTracks: GENRE_MIN_TRACKS,
     minAlbums: 0,
+    foldSparseIntoOther: true,
+    otherLabel: t('metadata.genreOther'),
   })
 )
 const genreUnknownCount = computed(() =>
@@ -2661,10 +2669,11 @@ watch(activeToolTab, (tabId) => {
 })
 
 function countUnknownGenres(items) {
-  const label = genreUnknownLabel.value
   return (items || []).filter((item) => {
-    const genre = String(item?.genre || item?.browse_genre || '').trim()
-    return !genre || genre === label
+    const normalized = normalizeLibraryItem(item, {
+      unknownArtist: t('common.unknownArtist'),
+    })
+    return !String(normalized.browse_genre || '').trim()
   }).length
 }
 
@@ -4786,6 +4795,15 @@ async function syncJellyfinAfterImageRepairs(repairedCount) {
 .metadata-stat-grid > *,
 .metadata-stat-grid-4 > * {
   @apply min-w-0 max-w-full;
+}
+
+.metadata-genre-panel {
+  @apply flex min-h-0 max-h-[min(28rem,55dvh)] flex-col;
+}
+
+.metadata-genre-list {
+  @apply min-h-0 flex-1 overflow-y-auto;
+  -webkit-overflow-scrolling: touch;
 }
 
 .metadata-bucket-grid {

@@ -808,9 +808,11 @@ const genres = computed(() =>
   groupGenres(libraryItems.value, unknownGenreLabel.value, {
     ...libraryGroupOptions.value,
     includeUnknown: false,
-    // Skip sparse buckets — genres are for browsing many tracks/albums.
-    minTracks: 5,
-    minAlbums: 2,
+    // Keep the genre grid short: fixed parents only, 20+ tracks each.
+    // Smaller parents fold into Other.
+    minTracks: 20,
+    minAlbums: 0,
+    foldSparseIntoOther: true,
   })
 )
 
