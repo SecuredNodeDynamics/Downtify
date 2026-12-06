@@ -350,6 +350,15 @@ export default {
     albumImagesTab: 'Album Images',
     artistImagesTab: 'Artist Images',
     artistRepairTab: 'Artist Repair',
+    genreTab: 'Genre',
+    genreSubtitle:
+      'Look up missing genres and organize your library into a short list of Spotify-style categories.',
+    genreCategories: 'Categories',
+    genreUnknown: 'Untagged tracks',
+    genreTagged: 'Tagged tracks',
+    genreCategory: 'Category',
+    genreSubgenres: 'Subgenres',
+    genreEmpty: 'No genre categories yet. Run Update genres after downloads.',
     jellyfinTab: 'Jellyfin',
     dupeTab: 'Dupe Check',
     dupeSubtitle:

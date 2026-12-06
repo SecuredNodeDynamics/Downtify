@@ -221,8 +221,72 @@ def _library_genre_fields(genre: str) -> dict[str, str]:
     browse = browse_genre(canonical) if canonical else ''
     return {
         'genre': canonical,
-        'browse_genre': browse or canonical,
+        # Never fall back to the detailed canonical tag for browse — that
+        # spilled micro-genres into the Library genre grid.
+        'browse_genre': browse,
     }
+
+
+def rematerialize_browse_genres(
+    items: list[dict[str, str]],
+) -> list[dict[str, str]]:
+    """Recompute browse parents for every tagged track and unify album buckets.
+
+    Keeps detailed ``genre`` labels for subgenre chips, but forces ``browse_genre``
+    into the fixed Spotify-style parent list so Library stays scrollable.
+    """
+
+    if not items:
+        return items
+
+    for item in items:
+        genre = canonical_genre(item.get('genre') or '')
+        if genre:
+            item.update(_library_genre_fields(genre))
+        else:
+            item['genre'] = ''
+            item['browse_genre'] = ''
+
+    album_votes: dict[str, dict[str, int]] = {}
+    for item in items:
+        album_key = _album_folder_key(str(item.get('file') or ''))
+        browse = str(item.get('browse_genre') or '').strip()
+        if not album_key or not browse:
+            continue
+        votes = album_votes.setdefault(album_key, {})
+        votes[browse] = votes.get(browse, 0) + 1
+
+    album_browse: dict[str, str] = {}
+    for album_key, votes in album_votes.items():
+        album_browse[album_key] = max(
+            votes.items(), key=lambda pair: (pair[1], pair[0])
+        )[0]
+
+    artist_votes: dict[str, dict[str, int]] = {}
+    for item in items:
+        artist = str(item.get('artist') or '').strip()
+        browse = str(item.get('browse_genre') or '').strip()
+        if not artist or artist == 'Unknown Artist' or not browse:
+            continue
+        votes = artist_votes.setdefault(artist, {})
+        votes[browse] = votes.get(browse, 0) + 1
+
+    artist_browse: dict[str, str] = {}
+    for artist, votes in artist_votes.items():
+        artist_browse[artist] = max(
+            votes.items(), key=lambda pair: (pair[1], pair[0])
+        )[0]
+
+    for item in items:
+        album_key = _album_folder_key(str(item.get('file') or ''))
+        artist = str(item.get('artist') or '').strip()
+        preferred = album_browse.get(album_key) or artist_browse.get(artist) or ''
+        if preferred:
+            item['browse_genre'] = preferred
+        elif not canonical_genre(item.get('genre') or ''):
+            item['browse_genre'] = ''
+
+    return items
 
 
 def enrich_library_genres(items: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -260,7 +324,7 @@ def enrich_library_genres(items: list[dict[str, str]]) -> list[dict[str, str]]:
         if genre:
             item.update(_library_genre_fields(genre))
 
-    return items
+    return rematerialize_browse_genres(items)
 
 
 def _genre_for_entry(
@@ -792,6 +856,9 @@ def warm_library_genres(
 
     _raise_if_genre_warmup_cancelled(cancel_event)
     final_items = enrich_library_genres(items)
+    # Always rematerialize browse parents for the whole library so Update Genres
+    # cleans up older micro-genre browse labels, not only missing tags.
+    final_items = rematerialize_browse_genres(final_items)
     _write_filled_genres(root, final_items, missing_files)
     tagged = sum(
         1 for item in final_items if canonical_genre(item.get('genre') or '')

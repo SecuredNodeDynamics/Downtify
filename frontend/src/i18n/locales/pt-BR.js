@@ -358,6 +358,16 @@ export default {
     albumImagesTab: 'Album Images',
     artistImagesTab: 'Imagens de artistas',
     artistRepairTab: 'Reparar artistas',
+    genreTab: 'Gênero',
+    genreSubtitle:
+      'Busque gêneros faltantes e organize sua biblioteca em uma lista curta de categorias no estilo Spotify.',
+    genreCategories: 'Categorias',
+    genreUnknown: 'Faixas sem gênero',
+    genreTagged: 'Faixas etiquetadas',
+    genreCategory: 'Categoria',
+    genreSubgenres: 'Subgêneros',
+    genreEmpty:
+      'Ainda não há categorias de gênero. Execute Atualizar gêneros após os downloads.',
     jellyfinTab: 'Jellyfin',
     dupeTab: 'Duplicados',
     dupeSubtitle:

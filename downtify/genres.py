@@ -151,7 +151,18 @@ _BROWSE_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
         ('rock', 'alternative', 'grunge', 'post-rock', 'hard rock', 'classic rock'),
         'Rock',
     ),
-    (('pop', 'k-pop', 'j-pop', 'synth-pop', 'dance pop', 'art pop'), 'Pop'),
+    (
+        (
+            'pop',
+            'k-pop',
+            'j-pop',
+            'synth-pop',
+            'synthpop',
+            'dance pop',
+            'art pop',
+        ),
+        'Pop',
+    ),
     (
         ('soundtrack', 'score', 'film score', 'film', 'game soundtrack', 'ost'),
         'Soundtrack',
@@ -251,23 +262,90 @@ def canonical_genre(value: str) -> str:
 
 
 def browse_genre(value: str) -> str:
-    """Map a genre label to a Spotify-style browse category."""
+    """Map a genre label to a fixed Spotify-style browse category.
+
+    Only returns members of ``_BROWSE_GENRES`` (or empty). Never returns a
+    free-form micro-tag — that kept Library genre grids long and messy.
+    """
 
     slug = _slug(value)
     if not slug:
         return ''
+    # Exact parent match first (e.g. already-normalized "Rock").
+    for parent in _BROWSE_GENRES:
+        if slug == _slug(parent):
+            return parent
     matches: list[tuple[int, str]] = []
     for keywords, parent in _BROWSE_RULES:
         for keyword in keywords:
             key = _slug(keyword)
             if not key:
                 continue
-            if slug == key or key in slug:
+            if slug == key or key in slug or slug in key:
                 matches.append((len(key), parent))
     if matches:
-        return max(matches, key=lambda item: item[0])[1]
-    if is_recognized_genre(slug):
-        return _title_case_genre(value)
+        parent = max(matches, key=lambda item: item[0])[1]
+        return parent if parent in _BROWSE_GENRES else ''
+    # Suffix fallbacks for tags like "progressive rock" / "synthpop" that did
+    # not hit a keyword rule but still belong to a fixed parent.
+    if slug.endswith(' metal') or slug == 'metal':
+        return 'Metal'
+    if slug.endswith(' punk') or slug == 'punk':
+        return 'Punk'
+    if slug.endswith(' jazz') or slug == 'jazz':
+        return 'Jazz'
+    if slug.endswith(' blues') or slug == 'blues':
+        return 'Blues'
+    if slug.endswith(' folk') or slug == 'folk':
+        return 'Folk'
+    if slug.endswith(' country') or slug == 'country':
+        return 'Country'
+    if slug.endswith(' reggae') or slug == 'reggae':
+        return 'Reggae'
+    if slug.endswith(' soul') or slug == 'soul':
+        return 'Soul'
+    if slug.endswith(' funk') or slug == 'funk':
+        return 'Funk'
+    if (
+        slug.endswith(' rock')
+        or slug == 'rock'
+        or slug.endswith('grunge')
+        or slug == 'grunge'
+    ):
+        return 'Rock'
+    if any(
+        token in slug
+        for token in (
+            'hip hop',
+            'hiphop',
+            'rap',
+            'trap',
+            'drill',
+            'grime',
+        )
+    ):
+        return 'Hip-Hop'
+    if (
+        slug.endswith(' pop')
+        or slug.endswith('-pop')
+        or slug == 'pop'
+        or slug in {'k pop', 'j pop', 'synthpop'}
+    ):
+        return 'Pop'
+    if any(
+        token in slug
+        for token in (
+            'house',
+            'techno',
+            'trance',
+            'dubstep',
+            'ambient',
+            'edm',
+            'electro',
+            'synth',
+        )
+    ):
+        return 'Electronic'
     return ''
 
 

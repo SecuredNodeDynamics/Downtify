@@ -270,19 +270,20 @@ describe('library path helpers', () => {
       {
         file: 'Artist A/Album/01.flac',
         genre: 'Progressive Rock',
-        browse_genre: 'Progressive Rock',
+        browse_genre: 'Rock',
       },
       {
         file: 'Artist B/Album/01.flac',
         genre: 'Progressive rock',
-        browse_genre: 'Progressive rock',
+        browse_genre: 'Rock',
       },
     ]
 
     const genres = groupGenres(items, 'Unknown', looseGenreOpts)
     expect(genres).toHaveLength(1)
-    expect(genres[0].name).toBe('Progressive Rock')
+    expect(genres[0].name).toBe('Rock')
     expect(genres[0].files).toHaveLength(2)
+    expect(genres[0].subgenres).toEqual(['Progressive Rock'])
   })
 
   it('groups specific genres like Swing under their browse parents', () => {

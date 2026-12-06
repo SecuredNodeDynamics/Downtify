@@ -1136,6 +1136,129 @@
         </div>
       </section>
 
+      <section v-if="activeToolTab === 'genre'" class="metadata-section">
+        <div class="metadata-header">
+          <div class="min-w-0 flex-1">
+            <p class="text-sm text-base-content/60">
+              {{ t('metadata.genreSubtitle') }}
+            </p>
+          </div>
+          <div class="metadata-toolbar">
+            <button
+              v-if="genreWarmupRunning"
+              type="button"
+              class="btn btn-sm metadata-btn border-white/10 bg-base-100/85 hover:bg-base-100"
+              @click="stopLibraryGenreUpdate"
+            >
+              {{ t('library.cancelGenreUpdate') }}
+            </button>
+            <button
+              type="button"
+              class="btn btn-primary btn-sm metadata-btn px-5"
+              :disabled="genreWarmupRunning"
+              @click="updateLibraryGenres"
+            >
+              <span
+                v-if="genreWarmupRunning"
+                class="loading loading-spinner loading-xs mr-2"
+              />
+              <Icon v-else icon="clarity:blocks-group-line" class="mr-2 h-4 w-4" />
+              {{
+                genreWarmupRunning
+                  ? t('library.updatingGenres')
+                  : t('library.updateGenres')
+              }}
+            </button>
+          </div>
+        </div>
+
+        <div
+          class="surface mb-4 rounded-2xl p-4"
+          :class="{
+            'border border-error/30 text-error':
+              genreWarmupStatus.status === 'error',
+          }"
+        >
+          <p class="text-sm">{{ genreUpdateMessage }}</p>
+          <div
+            v-if="genreWarmupRunning && genreProgressPercent > 0"
+            class="mt-3 h-1.5 overflow-hidden rounded-full bg-base-content/10"
+          >
+            <div
+              class="h-full rounded-full bg-primary transition-[width] duration-300"
+              :style="{ width: `${genreProgressPercent}%` }"
+            />
+          </div>
+        </div>
+
+        <section class="metadata-stat-grid">
+          <div class="metadata-stat-card surface rounded-2xl">
+            <p class="metadata-stat-label">
+              {{ t('metadata.genreCategories') }}
+            </p>
+            <p class="metadata-stat-value">{{ genreBuckets.length }}</p>
+          </div>
+          <div class="metadata-stat-card surface rounded-2xl">
+            <p class="metadata-stat-label">
+              {{ t('metadata.genreUnknown') }}
+            </p>
+            <p class="metadata-stat-value text-primary">
+              {{ genreUnknownCount }}
+            </p>
+          </div>
+          <div class="metadata-stat-card surface rounded-2xl">
+            <p class="metadata-stat-label">
+              {{ t('metadata.genreTagged') }}
+            </p>
+            <p class="metadata-stat-value">
+              {{ genreTaggedCount }}
+            </p>
+          </div>
+        </section>
+
+        <div
+          v-if="genreBuckets.length"
+          class="mt-4 overflow-hidden rounded-2xl border border-white/10"
+        >
+          <div
+            class="grid grid-cols-[minmax(0,1.4fr)_auto_auto] gap-2 border-b border-white/10 bg-base-100/60 px-4 py-2 text-[11px] font-semibold uppercase tracking-wider text-base-content/45"
+          >
+            <span>{{ t('metadata.genreCategory') }}</span>
+            <span class="text-right">{{ t('search.tracksTag') }}</span>
+            <span class="text-right">{{ t('metadata.genreSubgenres') }}</span>
+          </div>
+          <ul class="divide-y divide-white/5">
+            <li
+              v-for="genre in genreBuckets"
+              :key="genre.name"
+              class="grid grid-cols-[minmax(0,1.4fr)_auto_auto] items-center gap-2 px-4 py-2.5 text-sm"
+            >
+              <div class="min-w-0">
+                <p class="truncate font-semibold">{{ genre.name }}</p>
+                <p
+                  v-if="genre.subgenres?.length"
+                  class="truncate text-[11px] text-base-content/45"
+                >
+                  {{ genre.subgenres.slice(0, 4).join(' · ') }}
+                </p>
+              </div>
+              <span class="text-right text-base-content/60">
+                {{ genre.files.length }}
+              </span>
+              <span class="text-right text-base-content/45">
+                {{ genre.subgenres?.length || 0 }}
+              </span>
+            </li>
+          </ul>
+        </div>
+        <p
+          v-else
+          class="mt-4 text-sm text-base-content/50"
+        >
+          {{ t('metadata.genreEmpty') }}
+        </p>
+      </section>
+
       <section v-if="activeToolTab === 'duplicates'" class="metadata-section">
         <div class="metadata-header">
           <div class="metadata-toolbar">
@@ -2022,8 +2145,22 @@ import { Icon } from '@iconify/vue'
 
 import Navbar from '/src/components/Navbar.vue'
 import API from '/src/model/api'
-import { groupAlbums, groupArtists } from '/src/model/library'
-import { notifyLibraryChanged } from '/src/model/librarySession'
+import {
+  cancelLibraryGenreLookup,
+  genreWarmupPercent,
+  genreWarmupStatus,
+  isGenreWarmupRunning,
+  isGenreWarmupStalled,
+  startGenreWarmupPolling,
+  startLibraryGenreLookup,
+  stopGenreWarmupPolling,
+} from '/src/model/genreRefresh'
+import { groupAlbums, groupArtists, groupGenres } from '/src/model/library'
+import {
+  getCachedLibraryItems,
+  notifyLibraryChanged,
+  onLibraryChanged,
+} from '/src/model/librarySession'
 import { useSettingsManager } from '/src/model/settings'
 import { useI18n } from '/src/i18n'
 
@@ -2163,6 +2300,11 @@ const metadataToolTabs = computed(() => {
       icon: 'clarity:users-line',
     },
     {
+      id: 'genre',
+      label: t('metadata.genreTab'),
+      icon: 'clarity:blocks-group-line',
+    },
+    {
       id: 'duplicates',
       label: t('metadata.dupeTab'),
       icon: 'clarity:copy-line',
@@ -2179,6 +2321,62 @@ const metadataToolTabs = computed(() => {
 })
 
 const useMobileToolMenu = computed(() => metadataToolTabs.value.length > 4)
+
+const genreLibraryItems = ref([])
+const genreWarmupRunning = computed(() =>
+  isGenreWarmupRunning(genreWarmupStatus.value)
+)
+const genreProgressPercent = computed(() =>
+  genreWarmupPercent(genreWarmupStatus.value)
+)
+const genreUnknownLabel = computed(() => t('player.unknownGenre'))
+const genreBuckets = computed(() =>
+  groupGenres(genreLibraryItems.value, genreUnknownLabel.value, {
+    unknownArtist: t('common.unknownArtist'),
+    includeUnknown: false,
+    minTracks: 1,
+    minAlbums: 0,
+  })
+)
+const genreUnknownCount = computed(() =>
+  countUnknownGenres(genreLibraryItems.value)
+)
+const genreTaggedCount = computed(() =>
+  Math.max(0, genreLibraryItems.value.length - genreUnknownCount.value)
+)
+const genreUpdateMessage = computed(() => {
+  const st = genreWarmupStatus.value
+  if (st.status === 'running') {
+    const current = Number(st.current) || 0
+    const total = Number(st.total) || 0
+    if (isGenreWarmupStalled(st)) {
+      return t('library.updatingGenresStalled')
+    }
+    if (st.phase === 'library') {
+      return t('library.updatingGenresLibrary')
+    }
+    if ((st.phase === 'artists' || st.phase === 'albums') && total > 0) {
+      return t('library.updatingGenresProgress', { current, total })
+    }
+    return t('library.updatingGenres')
+  }
+  if (st.status === 'error') {
+    return st.error || t('library.genreUpdateFailed')
+  }
+  if (st.status === 'cancelled') {
+    return t('library.genreUpdateCancelled')
+  }
+  if (st.status === 'complete' && Number(st.total_tracks) > 0) {
+    return t('library.genreUpdateComplete', {
+      tagged: Number(st.tagged_tracks) || 0,
+      total: Number(st.total_tracks) || 0,
+    })
+  }
+  if (genreUnknownCount.value > 0) {
+    return t('library.unknownGenreHint', { count: genreUnknownCount.value })
+  }
+  return t('library.genresUpdated')
+})
 
 const selectedDupeCount = computed(
   () => Object.values(selectedDupeFiles.value).filter(Boolean).length
@@ -2456,7 +2654,40 @@ watch(activeToolTab, (tabId) => {
     refreshAlbumImageStatus()
     loadAlbumImageLibrary()
   }
+  if (tabId === 'genre') {
+    refreshGenreLibrarySummary()
+    startGenreWarmupPolling()
+  }
 })
+
+function countUnknownGenres(items) {
+  const label = genreUnknownLabel.value
+  return (items || []).filter((item) => {
+    const genre = String(item?.genre || item?.browse_genre || '').trim()
+    return !genre || genre === label
+  }).length
+}
+
+function refreshGenreLibrarySummary() {
+  const cached = getCachedLibraryItems()
+  genreLibraryItems.value = Array.isArray(cached) ? cached : []
+}
+
+async function updateLibraryGenres() {
+  try {
+    await startLibraryGenreLookup()
+  } catch {
+    // Status polling still shows whatever the server reports.
+  }
+}
+
+async function stopLibraryGenreUpdate() {
+  try {
+    await cancelLibraryGenreLookup()
+  } catch {
+    // Keep the current status if cancel cannot be reached.
+  }
+}
 
 function selectToolTab(tabId) {
   activeToolTab.value = tabId
@@ -3540,8 +3771,14 @@ async function refreshJellyfin() {
   }
 }
 
+let stopLibraryChangedListener = null
+
 onMounted(async () => {
   syncMetadataMobileAction()
+  refreshGenreLibrarySummary()
+  stopLibraryChangedListener = onLibraryChanged(() => {
+    refreshGenreLibrarySummary()
+  })
   await loadAlbumImageLibrary()
   try {
     const res = await API.getMetadataScanStatus()
@@ -3588,6 +3825,11 @@ onBeforeUnmount(() => {
   stopAlbumImagePolling()
   stopArtistTagPolling()
   stopDupePolling()
+  stopGenreWarmupPolling()
+  if (typeof stopLibraryChangedListener === 'function') {
+    stopLibraryChangedListener()
+    stopLibraryChangedListener = null
+  }
 })
 
 async function apply(item) {

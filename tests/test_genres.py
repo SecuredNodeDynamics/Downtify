@@ -1,10 +1,16 @@
 from downtify.genres import (
     GenreWarmupCancelled,
     browse_genre,
+    browse_genres,
     canonical_genre,
     pick_genre_from_tags,
 )
-from downtify.library_index import _raise_if_genre_warmup_cancelled
+from downtify.library_index import (
+    _library_genre_fields,
+    _raise_if_genre_warmup_cancelled,
+    enrich_library_genres,
+    rematerialize_browse_genres,
+)
 
 
 def test_canonical_genre_rejects_non_genre_tags():
@@ -32,6 +38,81 @@ def test_browse_genre_maps_to_spotify_categories():
     assert browse_genre('Smooth Jazz') == 'Jazz'
     assert browse_genre('Country Rap') == 'Country'
     assert browse_genre('Modern Classical') == 'Classical'
+    assert browse_genre('Progressive Rock') == 'Rock'
+    assert browse_genre('Synth-Pop') == 'Pop'
+
+
+def test_browse_genre_only_returns_fixed_parents():
+    parents = set(browse_genres())
+    samples = [
+        'Progressive Rock',
+        'Indie Pop',
+        'Neo Soul',
+        'Death Metal',
+        'Deep House',
+        'Unknown Gibberish Tag',
+        '',
+    ]
+    for sample in samples:
+        result = browse_genre(sample)
+        assert result == '' or result in parents
+
+
+def test_library_genre_fields_never_fallback_to_micro_tag():
+    fields = _library_genre_fields('Progressive Rock')
+    assert fields['genre'] == 'Progressive Rock'
+    assert fields['browse_genre'] == 'Rock'
+
+    fields = _library_genre_fields('Totally Fake Genre Name')
+    assert fields['genre'] in {'', 'Totally Fake Genre Name'}
+    assert fields['browse_genre'] == '' or fields['browse_genre'] in set(
+        browse_genres()
+    )
+
+
+def test_rematerialize_unifies_album_browse_parent():
+    items = [
+        {
+            'file': 'Artist/Album/01.flac',
+            'artist': 'Artist',
+            'genre': 'Progressive Rock',
+            'browse_genre': 'Progressive Rock',
+        },
+        {
+            'file': 'Artist/Album/02.flac',
+            'artist': 'Artist',
+            'genre': 'Hard Rock',
+            'browse_genre': 'Rock',
+        },
+        {
+            'file': 'Artist/Album/03.flac',
+            'artist': 'Artist',
+            'genre': 'Classic Rock',
+            'browse_genre': 'Rock',
+        },
+    ]
+    rematerialize_browse_genres(items)
+    assert {item['browse_genre'] for item in items} == {'Rock'}
+    assert items[0]['genre'] == 'Progressive Rock'
+
+
+def test_enrich_library_genres_fills_and_buckets():
+    items = [
+        {
+            'file': 'Band/Album/01.flac',
+            'artist': 'Band',
+            'genre': 'Indie Pop',
+        },
+        {
+            'file': 'Band/Album/02.flac',
+            'artist': 'Band',
+            'genre': '',
+        },
+    ]
+    enrich_library_genres(items)
+    assert items[0]['browse_genre'] == 'Indie'
+    assert items[1]['genre'] == 'Indie Pop'
+    assert items[1]['browse_genre'] == 'Indie'
 
 
 def test_pick_genre_from_tags_skips_junk_musicbrainz_tags():
