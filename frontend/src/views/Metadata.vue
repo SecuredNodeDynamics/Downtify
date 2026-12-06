@@ -1218,16 +1218,16 @@
 
         <div
           v-if="genreBuckets.length"
-          class="metadata-genre-panel mt-4 overflow-hidden rounded-2xl border border-white/10"
+          class="metadata-genre-panel surface mt-4 overflow-hidden rounded-2xl"
         >
           <div
-            class="grid grid-cols-[minmax(0,1.4fr)_auto_auto] gap-2 border-b border-white/10 bg-base-100/60 px-4 py-2 text-[11px] font-semibold uppercase tracking-wider text-base-content/45"
+            class="grid grid-cols-[minmax(0,1.4fr)_auto_auto] gap-2 border-b border-white/10 bg-base-100/80 px-4 py-2 text-[11px] font-semibold uppercase tracking-wider text-base-content/45"
           >
             <span>{{ t('metadata.genreCategory') }}</span>
             <span class="text-right">{{ t('search.tracksTag') }}</span>
             <span class="text-right">{{ t('metadata.genreSubgenres') }}</span>
           </div>
-          <ul class="metadata-genre-list divide-y divide-white/5">
+          <ul class="metadata-genre-list divide-y divide-white/10 bg-base-100/70">
             <li
               v-for="genre in genreBuckets"
               :key="genre.name"
@@ -4798,11 +4798,11 @@ async function syncJellyfinAfterImageRepairs(repairedCount) {
 }
 
 .metadata-genre-panel {
-  @apply flex min-h-0 max-h-[min(28rem,55dvh)] flex-col;
+  @apply flex min-h-0 max-h-[min(28rem,55dvh)] flex-col border border-white/10 bg-base-100/90;
 }
 
 .metadata-genre-list {
-  @apply min-h-0 flex-1 overflow-y-auto;
+  @apply min-h-0 flex-1 overflow-y-auto bg-base-100/90;
   -webkit-overflow-scrolling: touch;
 }
 
