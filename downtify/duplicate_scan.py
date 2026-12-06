@@ -75,7 +75,7 @@ def _copy_payload(root: Path, item: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _keep_score(copy: dict[str, Any]) -> tuple[int, int, int]:
-    suffix = f".{copy.get('format') or ''}"
+    suffix = f'.{copy.get("format") or ""}'
     return (
         _FORMAT_SCORE.get(suffix, 0),
         int(copy.get('size_bytes') or 0),
@@ -103,7 +103,10 @@ def _group_key_for_copy(
     spotify_id = str(copy.get('spotify_id') or '').strip()
     youtube_id = str(copy.get('youtube_id') or '').strip()
     mb_id = str(copy.get('mb_recording_id') or '').strip()
-    album_key = _normalize_duplicate_key(str(copy.get('album') or ''))
+    album_key = (
+        _normalize_duplicate_key(str(copy.get('album') or ''))
+        or str(copy.get('album_key') or '').strip()
+    )
 
     if mode == DUPLICATE_MATCH_RECORDING:
         if spotify_id:
@@ -120,8 +123,12 @@ def _group_key_for_copy(
         if mb_id and album_key:
             return ('mb', mb_id, album_key)
 
-    artist = _normalize_duplicate_key(str(copy.get('artist') or ''))
-    title = _normalize_duplicate_key(str(copy.get('title') or ''))
+    artist = str(
+        copy.get('artist_key') or ''
+    ).strip() or _normalize_duplicate_key(str(copy.get('artist') or ''))
+    title = str(
+        copy.get('title_key') or ''
+    ).strip() or _normalize_duplicate_key(str(copy.get('title') or ''))
     if not artist or not title:
         return None
     if mode == DUPLICATE_MATCH_ALBUM:
@@ -137,7 +144,9 @@ def _build_group(
 ) -> dict[str, Any]:
     # Fresh keep flags for this snapshot so progressive UI stays accurate.
     ranked = list(copies)
-    keep_index = max(range(len(ranked)), key=lambda index: _keep_score(ranked[index]))
+    keep_index = max(
+        range(len(ranked)), key=lambda index: _keep_score(ranked[index])
+    )
     snapshot_copies: list[dict[str, Any]] = []
     for index, copy in enumerate(ranked):
         snapshot_copies.append({**copy, 'keep': index == keep_index})
@@ -180,10 +189,17 @@ def find_duplicate_groups(
     *,
     match_mode: str = DUPLICATE_MATCH_ALBUM,
     identity_db: Optional[LibraryIdentityDB] = None,
-    rebuild_identity: bool = True,
+    rebuild_identity: bool = False,
     on_progress: Optional[ProgressCallback] = None,
     progress_interval_s: float = 0.25,
 ) -> dict[str, Any]:
+    """Find duplicate audio files under ``root``.
+
+    Identity rebuild is off by default: a full mutagen walk freezes large /
+    NFS libraries. Downtify already upserts identities on download, and path
+    metadata from :func:`list_library_files_fast` is enough for meta matching.
+    """
+
     base = root.resolve()
     mode = normalize_duplicate_match_mode(match_mode)
     last_publish = 0.0
@@ -212,18 +228,16 @@ def find_duplicate_groups(
             return
         last_publish = now
         published_group_count = len(groups)
-        on_progress(
-            {
-                'status': status,
-                'phase': phase,
-                'scanned': scanned,
-                'total': total,
-                'groups': groups,
-                'duplicate_tracks': duplicate_tracks,
-                'match_mode': mode,
-                'error': '',
-            }
-        )
+        on_progress({
+            'status': status,
+            'phase': phase,
+            'scanned': scanned,
+            'total': total,
+            'groups': groups,
+            'duplicate_tracks': duplicate_tracks,
+            'match_mode': mode,
+            'error': '',
+        })
 
     publish(
         phase='indexing',
@@ -236,7 +250,18 @@ def find_duplicate_groups(
     )
 
     if identity_db is not None and rebuild_identity:
-        identity_db.rebuild_from_library(base)
+
+        def _on_rebuild(count: int) -> None:
+            publish(
+                phase='indexing',
+                status='scanning',
+                scanned=count,
+                total=0,
+                groups=[],
+                duplicate_tracks=0,
+            )
+
+        identity_db.rebuild_from_library(base, on_progress=_on_rebuild)
 
     identity_by_path = _identity_lookup(identity_db)
     items = list_library_files_fast(base)
@@ -263,11 +288,15 @@ def find_duplicate_groups(
             'youtube_id': identity.get('youtube_id') or '',
             'mb_recording_id': identity.get('mb_recording_id') or '',
         }
-        if identity.get('artist_key') and not enriched.get('artist'):
-            enriched['artist'] = str(item.get('artist') or '')
         copy = _copy_payload(base, enriched)
         groups_changed = False
         if copy is not None:
+            if identity.get('artist_key'):
+                copy['artist_key'] = identity['artist_key']
+            if identity.get('title_key'):
+                copy['title_key'] = identity['title_key']
+            if identity.get('album_key'):
+                copy['album_key'] = identity['album_key']
             key = _group_key_for_copy(copy, mode=mode)
             if key is not None:
                 bucket = grouped[key]

@@ -1168,15 +1168,18 @@
               {{
                 dupeDeleting
                   ? t('metadata.dupeDeleting')
-                  : t('metadata.dupeDeleteSelected')
+                  : selectedDupeCount > 0
+                    ? `${t('metadata.dupeDeleteSelected')} (${selectedDupeCount})`
+                    : t('metadata.dupeDeleteSelected')
               }}
             </button>
           </div>
         </div>
-        <p class="mb-4 text-sm text-base-content/60">
+
+        <p class="mb-2 text-sm text-base-content/60">
           {{ t('metadata.dupeSubtitle') }}
         </p>
-        <p class="mb-4 text-xs text-base-content/45">
+        <p class="mb-5 text-xs text-base-content/45">
           {{
             sm.settings.value.duplicate_match_mode === 'recording'
               ? t('metadata.dupeModeRecording')
@@ -1184,83 +1187,138 @@
           }}
           {{ t('metadata.dupeModeSettingsHint') }}
         </p>
-        <div
-          v-if="dupeLoading || dupeScanned || dupeTotal"
-          class="metadata-summary mb-4"
-        >
-          <div class="metadata-summary-item">
-            <p class="text-base-content/40">
+
+        <section class="metadata-stat-grid">
+          <div class="metadata-stat-card surface rounded-2xl">
+            <p class="metadata-stat-label">
               {{ t('metadata.scannedTracks') }}
             </p>
-            <p class="font-semibold">
+            <p class="metadata-stat-value">
               {{
                 dupeTotal > 0
                   ? `${dupeScanned} / ${dupeTotal}`
-                  : dupeScanned || (dupeLoading ? '…' : 0)
+                  : dupeLoading && !dupeScanned
+                    ? '…'
+                    : dupeScanned
               }}
             </p>
           </div>
-          <div class="metadata-summary-item">
-            <p class="text-base-content/40">{{ t('metadata.dupeGroups') }}</p>
-            <p class="font-semibold">{{ dupeGroups.length }}</p>
+          <div class="metadata-stat-card surface rounded-2xl">
+            <p class="metadata-stat-label">{{ t('metadata.dupeGroups') }}</p>
+            <p class="metadata-stat-value text-primary">
+              {{ dupeGroups.length }}
+            </p>
           </div>
-          <div class="metadata-summary-item">
-            <p class="text-base-content/40">{{ t('metadata.dupeExtra') }}</p>
-            <p class="font-semibold">{{ dupeExtraCount }}</p>
+          <div class="metadata-stat-card surface rounded-2xl">
+            <p class="metadata-stat-label">{{ t('metadata.dupeExtra') }}</p>
+            <p class="metadata-stat-value">{{ dupeExtraCount }}</p>
           </div>
-        </div>
-        <p
+        </section>
+
+        <div
           v-if="dupeLoading"
-          class="mb-4 text-sm text-base-content/55"
+          class="surface mb-5 rounded-2xl border border-white/10 p-4"
         >
-          {{ dupeProgressLabel }}
-        </p>
-        <p
+          <div class="mb-2 flex min-w-0 items-center justify-between gap-3">
+            <p class="min-w-0 truncate text-sm text-base-content/70">
+              {{ dupeProgressLabel }}
+            </p>
+            <p
+              v-if="dupeTotal > 0"
+              class="shrink-0 text-xs tabular-nums text-base-content/45"
+            >
+              {{ Math.min(100, Math.round((dupeScanned / dupeTotal) * 100)) }}%
+            </p>
+          </div>
+          <progress
+            class="progress progress-primary h-2 w-full"
+            :value="dupeTotal > 0 ? dupeScanned : 0"
+            :max="dupeTotal > 0 ? dupeTotal : 1"
+          />
+        </div>
+
+        <div
           v-else-if="dupeMessage"
-          class="mb-4 text-sm"
+          class="surface mb-5 flex items-center gap-3 rounded-2xl p-4 text-sm"
           :class="dupeError ? 'text-error' : 'text-primary'"
         >
-          {{ dupeMessage }}
-        </p>
+          <Icon
+            :icon="
+              dupeError
+                ? 'clarity:exclamation-circle-line'
+                : 'clarity:check-circle-line'
+            "
+            class="h-5 w-5 shrink-0"
+          />
+          <span>{{ dupeMessage }}</span>
+        </div>
+
         <p
           v-else-if="!dupeLoading && dupeScanned && dupeGroups.length === 0"
-          class="text-sm text-base-content/50"
+          class="mb-5 text-sm text-base-content/50"
         >
           {{ t('metadata.dupeEmpty') }}
         </p>
-        <div class="space-y-4">
+
+        <div class="space-y-3">
           <article
             v-for="group in dupeGroups"
             :key="group.id"
-            class="surface rounded-2xl p-4"
+            class="surface rounded-2xl p-4 sm:p-5"
           >
-            <h3 class="text-sm font-semibold">
-              {{ group.artist }} — {{ group.title }}
-            </h3>
-            <ul class="mt-3 space-y-2">
+            <div
+              class="mb-3 flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between"
+            >
+              <div class="min-w-0">
+                <h3 class="truncate text-sm font-semibold sm:text-base">
+                  {{ group.artist }} — {{ group.title }}
+                </h3>
+                <p class="mt-1 text-xs text-base-content/45">
+                  {{ group.copies.length }}
+                  {{
+                    group.copies.length === 1
+                      ? t('metadata.dupeCopySingular')
+                      : t('metadata.dupeCopyPlural')
+                  }}
+                </p>
+              </div>
+            </div>
+            <ul class="space-y-2">
               <li
                 v-for="copy in group.copies"
                 :key="copy.file"
-                class="flex items-start gap-3 rounded-xl border border-white/10 bg-base-100/70 px-3 py-2.5"
+                class="flex items-start gap-3 rounded-xl border px-3 py-2.5"
+                :class="
+                  copy.keep
+                    ? 'border-primary/40 bg-primary/10'
+                    : 'border-white/10 bg-base-100/70'
+                "
               >
                 <input
                   type="checkbox"
                   class="checkbox checkbox-sm checkbox-primary mt-1"
                   :checked="Boolean(selectedDupeFiles[copy.file])"
-                  :disabled="dupeDeleting"
+                  :disabled="dupeDeleting || Boolean(copy.keep)"
                   @change="toggleDupeFile(copy.file, $event.target.checked)"
                 />
                 <div class="min-w-0 flex-1">
-                  <p class="truncate text-sm font-medium">
-                    {{ copy.file }}
-                  </p>
-                  <p class="mt-1 text-[11px] text-base-content/45">
-                    {{ copy.album || '—' }} ·
-                    {{ formatDupeBytes(copy.size_bytes) }} ·
-                    {{ String(copy.format || '').toUpperCase() }}
-                    <span v-if="copy.keep" class="ml-1 text-primary">
-                      · {{ t('metadata.dupeKeep') }}
+                  <div class="flex min-w-0 flex-wrap items-center gap-2">
+                    <p class="min-w-0 truncate text-sm font-medium">
+                      {{ copy.file }}
+                    </p>
+                    <span
+                      v-if="copy.keep"
+                      class="shrink-0 rounded-full bg-primary/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary"
+                    >
+                      {{ t('metadata.dupeKeep') }}
                     </span>
+                  </div>
+                  <p class="mt-1 text-[11px] text-base-content/45">
+                    <span>{{ copy.album || '—' }}</span>
+                    <span class="mx-1.5 text-base-content/25">·</span>
+                    <span>{{ formatDupeBytes(copy.size_bytes) }}</span>
+                    <span class="mx-1.5 text-base-content/25">·</span>
+                    <span>{{ String(copy.format || '').toUpperCase() }}</span>
                   </p>
                 </div>
               </li>
@@ -2128,6 +2186,11 @@ const selectedDupeCount = computed(
 
 const dupeProgressLabel = computed(() => {
   if (dupePhase.value === 'indexing') {
+    if (dupeScanned.value > 0) {
+      return t('metadata.dupeIndexingProgress', {
+        scanned: dupeScanned.value,
+      })
+    }
     return t('metadata.dupeIndexing')
   }
   if (dupeTotal.value > 0) {

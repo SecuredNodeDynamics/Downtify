@@ -3823,7 +3823,9 @@ async def _run_duplicate_scan(download_dir: Path, match_mode: str) -> None:
             download_dir,
             match_mode=match_mode,
             identity_db=state.identity_db,
-            rebuild_identity=True,
+            # Cached identities + path metadata; full mutagen rebuild hangs
+            # large / NFS libraries in "Indexing…" with no progress.
+            rebuild_identity=False,
             on_progress=_on_duplicate_scan_progress,
         )
         with state.duplicate_scan_lock:
@@ -3900,7 +3902,7 @@ def scan_duplicate_tracks() -> dict[str, Any]:
         download_dir,
         match_mode=mode,
         identity_db=state.identity_db,
-        rebuild_identity=True,
+        rebuild_identity=False,
     )
 
 

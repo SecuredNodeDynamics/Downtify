@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import sqlite3
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from mutagen.flac import FLAC
 from mutagen.id3 import ID3
@@ -133,8 +133,12 @@ def read_file_identity(path: Path) -> dict[str, str]:
             album = _first_tag_value(tags, ['\xa9alb'])
         elif suffix == '.flac':
             tags = FLAC(str(path))
-            result['spotify_id'] = _first_tag_value(tags, [SPOTIFY_TAG.lower()])
-            result['youtube_id'] = _first_tag_value(tags, [YOUTUBE_TAG.lower()])
+            result['spotify_id'] = _first_tag_value(
+                tags, [SPOTIFY_TAG.lower()]
+            )
+            result['youtube_id'] = _first_tag_value(
+                tags, [YOUTUBE_TAG.lower()]
+            )
             result['mb_recording_id'] = _first_tag_value(
                 tags, [MB_RECORDING_TAG, MB_RECORDING_ID3.lower()]
             )
@@ -143,8 +147,12 @@ def read_file_identity(path: Path) -> dict[str, str]:
             album = _first_tag_value(tags, ['album'])
         elif suffix == '.ogg':
             tags = OggVorbis(str(path))
-            result['spotify_id'] = _first_tag_value(tags, [SPOTIFY_TAG.lower()])
-            result['youtube_id'] = _first_tag_value(tags, [YOUTUBE_TAG.lower()])
+            result['spotify_id'] = _first_tag_value(
+                tags, [SPOTIFY_TAG.lower()]
+            )
+            result['youtube_id'] = _first_tag_value(
+                tags, [YOUTUBE_TAG.lower()]
+            )
             result['mb_recording_id'] = _first_tag_value(
                 tags, [MB_RECORDING_TAG, MB_RECORDING_ID3.lower()]
             )
@@ -153,8 +161,12 @@ def read_file_identity(path: Path) -> dict[str, str]:
             album = _first_tag_value(tags, ['album'])
         elif suffix == '.opus':
             tags = OggOpus(str(path))
-            result['spotify_id'] = _first_tag_value(tags, [SPOTIFY_TAG.lower()])
-            result['youtube_id'] = _first_tag_value(tags, [YOUTUBE_TAG.lower()])
+            result['spotify_id'] = _first_tag_value(
+                tags, [SPOTIFY_TAG.lower()]
+            )
+            result['youtube_id'] = _first_tag_value(
+                tags, [YOUTUBE_TAG.lower()]
+            )
             result['mb_recording_id'] = _first_tag_value(
                 tags, [MB_RECORDING_TAG, MB_RECORDING_ID3.lower()]
             )
@@ -256,7 +268,9 @@ class LibraryIdentityDB:
                 ),
             )
 
-    def upsert_from_song(self, relative_path: str, song: dict[str, Any]) -> None:
+    def upsert_from_song(
+        self, relative_path: str, song: dict[str, Any]
+    ) -> None:
         spotify_id, youtube_id, mb_id = song_identity_ids(song)
         artist_key, title_key, album_key = song_meta_keys(song)
         self.upsert(
@@ -274,7 +288,9 @@ class LibraryIdentityDB:
         if not path:
             return
         with self._connect() as conn:
-            conn.execute('DELETE FROM library_identity WHERE path = ?', (path,))
+            conn.execute(
+                'DELETE FROM library_identity WHERE path = ?', (path,)
+            )
 
     def find_by_ids(
         self,
@@ -364,11 +380,29 @@ class LibraryIdentityDB:
         with self._connect() as conn:
             conn.execute('DELETE FROM library_identity')
 
-    def rebuild_from_library(self, root: Path) -> int:
-        """One-pass tag walk; replaces the identity table contents."""
+    def count(self) -> int:
+        with self._connect() as conn:
+            row = conn.execute(
+                'SELECT COUNT(*) AS n FROM library_identity'
+            ).fetchone()
+        return int(row['n'] if row else 0)
+
+    def rebuild_from_library(
+        self,
+        root: Path,
+        *,
+        on_progress: Optional[Callable[[int], None]] = None,
+        progress_every: int = 25,
+    ) -> int:
+        """One-pass tag walk; replaces the identity table contents.
+
+        Prefer skipping this on large libraries — mutagen over NFS is extremely
+        slow. Callers should pass ``on_progress`` when they do run a rebuild.
+        """
 
         root = root.resolve()
         entries: list[tuple[str, dict[str, str]]] = []
+        scanned = 0
         for candidate in root.rglob('*'):
             if not candidate.is_file():
                 continue
@@ -389,6 +423,11 @@ class LibraryIdentityDB:
                     if not identity['title_key']:
                         identity['title_key'] = _normalize_duplicate_key(right)
             entries.append((relative, identity))
+            scanned += 1
+            if on_progress is not None and (
+                scanned == 1 or scanned % max(1, progress_every) == 0
+            ):
+                on_progress(scanned)
 
         with self._connect() as conn:
             conn.execute('DELETE FROM library_identity')
@@ -412,4 +451,6 @@ class LibraryIdentityDB:
                     for path, item in entries
                 ],
             )
+        if on_progress is not None:
+            on_progress(len(entries))
         return len(entries)

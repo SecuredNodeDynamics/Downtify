@@ -158,7 +158,7 @@ def test_duplicate_scan_api_streams_progress(tmp_path: Path, monkeypatch) -> Non
         *,
         match_mode='album',
         identity_db=None,
-        rebuild_identity=True,
+        rebuild_identity=False,
         on_progress=None,
         progress_interval_s=0.25,
     ):
