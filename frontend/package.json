@@ -1,6 +1,6 @@
 {
   "name": "downtify-web",
-  "version": "2.12.48",
+  "version": "2.12.49",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
