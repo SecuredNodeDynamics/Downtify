@@ -1,0 +1,1 @@
+import{l as e,t}from"./dist-C256q0Un.js";export{t as Capacitor,e as registerPlugin};
