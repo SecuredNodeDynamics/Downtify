@@ -55,9 +55,10 @@
 
                     <ImageView
                         android:id="@+id/widget_brand"
-                        android:layout_width="16dp"
-                        android:layout_height="16dp"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
                         android:contentDescription="@string/widget_brand_desc"
+                        android:scaleType="fitCenter"
                         android:src="@drawable/ic_widget_brand" />
 
                     <TextView

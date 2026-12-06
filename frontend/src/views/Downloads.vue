@@ -293,7 +293,7 @@
               <ul
                 v-else-if="viewMode === 'artists' && !selectedArtist"
                 class="library-browse-grid"
-                :style="virtualListPadStyle"
+                :style="virtualGridStyle"
               >
                 <li
                   v-for="artist in renderedArtists"
@@ -366,7 +366,7 @@
                   !selectedAlbum
                 "
                 class="library-browse-grid"
-                :style="virtualListPadStyle"
+                :style="virtualGridStyle"
               >
                 <li
                   v-for="album in renderedVisibleAlbums"
@@ -479,7 +479,7 @@
                     </button>
                   </div>
                 </div>
-                <ul class="library-browse-grid" :style="virtualListPadStyle">
+                <ul class="library-browse-grid" :style="virtualGridStyle">
                   <li
                     v-for="genre in renderedGenres"
                     :key="genre.name"
@@ -546,7 +546,7 @@
                   class="browse-tile-shell"
                 >
                   <div
-                    class="library-track-row rounded-2xl border border-primary/20 bg-base-100/90 p-3 sm:p-4 flex items-center gap-3"
+                    class="library-track-row rounded-2xl border border-primary/20 bg-base-100/90 p-3 flex items-center gap-3"
                   >
                     <!-- Cover thumb -->
                     <div
@@ -719,6 +719,9 @@ import {
   setCoverWarmPaused,
 } from '/src/model/imageLoader'
 import {
+  LIBRARY_GRID_BODY_PX,
+  LIBRARY_GRID_GAP_PX,
+  LIBRARY_TRACK_ROW_PITCH_PX,
   libraryGridColumns,
   libraryGridRowSize,
   virtualBrowseWindow,
@@ -765,6 +768,7 @@ const virtualStart = ref(0)
 const virtualEnd = ref(TRACK_RENDER_INITIAL)
 const virtualPadTop = ref(0)
 const virtualPadBottom = ref(0)
+const browseLayoutColumns = ref(2)
 
 function currentBrowseScrollKey() {
   if (selectedAlbumKey.value) {
@@ -1093,6 +1097,11 @@ const virtualListPadStyle = computed(() => ({
   paddingBottom: `${virtualPadBottom.value}px`,
 }))
 
+const virtualGridStyle = computed(() => ({
+  ...virtualListPadStyle.value,
+  gridTemplateColumns: `repeat(${Math.max(1, browseLayoutColumns.value)}, minmax(0, 1fr))`,
+}))
+
 const isLibraryTrackList = computed(
   () =>
     viewMode.value === 'tracks' ||
@@ -1101,33 +1110,32 @@ const isLibraryTrackList = computed(
     (Boolean(selectedArtist.value) && selectedArtistAlbums.value.length === 0)
 )
 
+function browseContainerWidth(el = browseBodyRef.value) {
+  if (el?.clientWidth) return el.clientWidth
+  if (typeof window === 'undefined') return 375
+  // Library page is max-w-4xl; prefer that over full viewport width.
+  return Math.min(window.innerWidth, 896)
+}
+
+function browseGridColumnCount(width = browseContainerWidth()) {
+  return libraryGridColumns(width)
+}
+
 function browseItemSize(el, track) {
-  if (track) {
-    const tile = el?.querySelector('.library-track-list > .browse-tile-shell')
-    if (tile) {
-      return Math.max(1, Math.round(tile.getBoundingClientRect().height + 8))
-    }
-    return 76
-  }
-  const tile = el?.querySelector('.library-browse-grid > .browse-tile-shell')
-  if (tile) {
-    const grid = el.querySelector('.library-browse-grid')
-    const gap = grid
-      ? Number.parseFloat(getComputedStyle(grid).rowGap) || 12
-      : 12
-    return Math.max(1, Math.round(tile.getBoundingClientRect().height + gap))
-  }
-  const width =
-    el?.clientWidth || (typeof window === 'undefined' ? 375 : window.innerWidth)
+  if (track) return LIBRARY_TRACK_ROW_PITCH_PX
+  const width = browseContainerWidth(el)
+  const columns = browseGridColumnCount(width)
   return libraryGridRowSize({
     containerWidth: width,
-    columns: libraryGridColumns(
-      typeof window === 'undefined' ? width : window.innerWidth
-    ),
+    columns,
+    bodyHeight: LIBRARY_GRID_BODY_PX,
+    gap: LIBRARY_GRID_GAP_PX,
   })
 }
 
 let lastBrowseItemSize = 0
+let lastBrowseColumns = 0
+let lastBrowseWidth = 0
 let virtualFrame = 0
 let scrollIdleTimer = 0
 
@@ -1149,19 +1157,28 @@ function applyVirtualWindow(win) {
 
 function updateVirtualWindow(el = browseBodyRef.value) {
   const track = isLibraryTrackList.value
-  const width = typeof window === 'undefined' ? 375 : window.innerWidth
-  let itemSize = browseItemSize(el, track)
-  // Keep the row pitch stable once measured. Rescaling scrollTop when covers
-  // finish loading caused a measure→jump→scroll feedback loop ("bounce") on
-  // Android WebView with large libraries.
-  if (lastBrowseItemSize > 0) {
-    itemSize = lastBrowseItemSize
-  } else {
-    lastBrowseItemSize = itemSize
+  const width = browseContainerWidth(el)
+  const columns = track ? 1 : browseGridColumnCount(width)
+  const itemSize = browseItemSize(el, track)
+  // Only rescale scroll when the layout pitch actually changes (resize /
+  // orientation). Never remeasure live tile height — cover loads used to
+  // thrash itemSize and bounce the list on Android WebView.
+  if (
+    el &&
+    lastBrowseItemSize > 0 &&
+    itemSize > 0 &&
+    itemSize !== lastBrowseItemSize &&
+    (columns !== lastBrowseColumns || Math.abs(width - lastBrowseWidth) > 1)
+  ) {
+    el.scrollTop = (el.scrollTop / lastBrowseItemSize) * itemSize
   }
+  lastBrowseItemSize = itemSize
+  lastBrowseColumns = columns
+  lastBrowseWidth = width
+  if (!track) browseLayoutColumns.value = columns
   const win = virtualBrowseWindow({
     count: currentRenderableItems.value.length,
-    columns: track ? 1 : libraryGridColumns(width),
+    columns,
     itemSize,
     scrollTop: el?.scrollTop || 0,
     viewportHeight: el?.clientHeight || 640,
@@ -1502,6 +1519,8 @@ watch(
   () => currentBrowseScrollKey(),
   (key) => {
     lastBrowseItemSize = 0
+    lastBrowseColumns = 0
+    lastBrowseWidth = 0
     restoreBrowseRenderLimit(key)
   }
 )
@@ -1826,6 +1845,11 @@ function queueOnlineDownload(song, feedback) {
 }
 
 let stopLibraryListener = null
+let browseResizeObserver = null
+
+function onBrowseViewportResize() {
+  updateVirtualWindow()
+}
 
 onMounted(() => {
   libraryRefresh.register(refreshFromHeader)
@@ -1837,6 +1861,19 @@ onMounted(() => {
   stopLibraryListener = onLibraryChanged(() => {
     void refresh({ background: true, force: true })
   })
+  window.addEventListener('resize', onBrowseViewportResize, { passive: true })
+  if (typeof ResizeObserver !== 'undefined') {
+    browseResizeObserver = new ResizeObserver(() => onBrowseViewportResize())
+    if (browseBodyRef.value) browseResizeObserver.observe(browseBodyRef.value)
+    else {
+      nextTick(() => {
+        if (browseBodyRef.value) {
+          browseResizeObserver?.observe(browseBodyRef.value)
+        }
+      })
+    }
+  }
+  nextTick(() => updateVirtualWindow())
 })
 
 onActivated(() => {
@@ -1855,6 +1892,9 @@ onDeactivated(() => {
 
 onUnmounted(() => {
   stopLibraryListener?.()
+  window.removeEventListener('resize', onBrowseViewportResize)
+  browseResizeObserver?.disconnect()
+  browseResizeObserver = null
   if (visibleCoverWarmTimer !== null) {
     clearTimeout(visibleCoverWarmTimer)
     visibleCoverWarmTimer = null
@@ -1992,7 +2032,9 @@ onUnmounted(() => {
 
 .library-browse-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(9.75rem, 1fr));
+  /* Column count comes from virtualGridStyle so it always matches
+     libraryGridColumns(containerWidth) used by the virtual window. */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem;
 }
 
@@ -2025,7 +2067,8 @@ onUnmounted(() => {
 }
 
 .library-track-row {
-  @apply backdrop-blur-md;
+  /* Fixed height keeps virtual pitch stable (see LIBRARY_TRACK_ROW_PITCH_PX). */
+  @apply box-border h-[4.25rem] backdrop-blur-md;
 }
 
 .library-browse-card-cover {

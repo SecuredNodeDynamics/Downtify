@@ -7,10 +7,11 @@ import {
 } from '../model/libraryBrowseWindow.js'
 
 describe('libraryBrowseWindow', () => {
-  it('picks grid columns by width', () => {
-    expect(libraryGridColumns(375)).toBe(2)
-    expect(libraryGridColumns(640)).toBe(3)
-    expect(libraryGridColumns(1200)).toBe(4)
+  it('matches CSS auto-fill column counts for container widths', () => {
+    expect(libraryGridColumns(351)).toBe(2)
+    expect(libraryGridColumns(520)).toBe(3)
+    expect(libraryGridColumns(700)).toBe(4)
+    expect(libraryGridColumns(900)).toBe(4)
   })
 
   it('estimates grid row height from tile width plus body and gap', () => {
@@ -37,5 +38,30 @@ describe('libraryBrowseWindow', () => {
     expect(window.end).toBe(30)
     expect(window.padTop).toBe(1440)
     expect(window.padBottom).toBeGreaterThan(0)
+  })
+
+  it('keeps padTop aligned to itemSize so scrolling does not drift', () => {
+    const itemSize = libraryGridRowSize({
+      containerWidth: 700,
+      columns: libraryGridColumns(700),
+    })
+    const first = virtualBrowseWindow({
+      count: 80,
+      columns: 4,
+      itemSize,
+      scrollTop: itemSize * 5,
+      viewportHeight: itemSize * 3,
+      overscanRows: 1,
+    })
+    const second = virtualBrowseWindow({
+      count: 80,
+      columns: 4,
+      itemSize,
+      scrollTop: itemSize * 5 + 1,
+      viewportHeight: itemSize * 3,
+      overscanRows: 1,
+    })
+    expect(first.padTop % itemSize).toBe(0)
+    expect(second.start).toBe(first.start)
   })
 })
