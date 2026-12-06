@@ -12,6 +12,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
@@ -42,7 +43,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class DowntifyAppWidget extends AppWidgetProvider {
 
-    private static final int COVER_SIZE_PX = 360;
+    /** Sharp tile size; also feeds the blur path so backgrounds stay clean. */
+    private static final int COVER_SIZE_PX = 720;
     private static final float COVER_RADIUS_DP = 14f;
     private static final float CARD_RADIUS_DP = 24f;
     private static final int BG_WIDTH_DP = 560;
@@ -550,10 +552,12 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         int height = Math.max(1, Math.round(BG_HEIGHT_DP * density));
         float radius = CARD_RADIUS_DP * density;
 
-        // Cheap, reliable blur: crush then scale back up.
-        Bitmap tiny = Bitmap.createScaledBitmap(cover, 28, 28, true);
-        Bitmap soft = Bitmap.createScaledBitmap(tiny, width, height, true);
-        if (tiny != cover) tiny.recycle();
+        // 1) Center-crop into the wide widget aspect — never stretch square art.
+        Bitmap cropped = centerCropToSize(cover, width, height);
+
+        // 2) Soft blur at a higher working resolution so upscaling stays clean.
+        Bitmap soft = softBlur(cropped, width, height);
+        if (soft != cropped) cropped.recycle();
 
         Bitmap output = Bitmap.createBitmap(
             width,
@@ -561,32 +565,31 @@ public class DowntifyAppWidget extends AppWidgetProvider {
             Bitmap.Config.ARGB_8888
         );
         Canvas canvas = new Canvas(output);
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         RectF rect = new RectF(0, 0, width, height);
 
         // Clip to rounded card.
         Bitmap clipped = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas clipCanvas = new Canvas(clipped);
-        Paint clipPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint clipPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
         clipPaint.setColor(Color.BLACK);
         clipCanvas.drawRoundRect(rect, radius, radius, clipPaint);
         clipPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
         clipCanvas.drawBitmap(soft, null, rect, clipPaint);
         if (soft != cover) soft.recycle();
 
-        canvas.drawBitmap(clipped, 0, 0, paint);
+        canvas.drawBitmap(clipped, 0, 0, null);
         clipped.recycle();
 
-        // Darken + brand-tint veil so text/controls stay readable.
+        // Soft dark veil — keep art visible, keep text readable.
         Paint veil = new Paint(Paint.ANTI_ALIAS_FLAG);
         veil.setShader(
             new LinearGradient(
                 0,
                 0,
-                width,
+                width * 0.35f,
                 height,
-                Color.argb(150, 6, 14, 12),
-                Color.argb(175, 4, 10, 8),
+                Color.argb(120, 8, 12, 14),
+                Color.argb(160, 4, 8, 10),
                 Shader.TileMode.CLAMP
             )
         );
@@ -595,16 +598,130 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
         glow.setShader(
             new RadialGradient(
-                width * 0.2f,
-                height * 0.15f,
-                Math.max(width, height) * 0.55f,
-                Color.argb(55, 46, 204, 113),
+                width * 0.18f,
+                height * 0.2f,
+                Math.max(width, height) * 0.5f,
+                Color.argb(36, 46, 204, 113),
                 Color.TRANSPARENT,
                 Shader.TileMode.CLAMP
             )
         );
         canvas.drawRoundRect(rect, radius, radius, glow);
         return output;
+    }
+
+    /** Scale source to fill width×height, cropping overflow (no stretch). */
+    private static Bitmap centerCropToSize(Bitmap source, int width, int height) {
+        Bitmap out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(out);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        float scale = Math.max(
+            width / (float) source.getWidth(),
+            height / (float) source.getHeight()
+        );
+        float dx = (width - source.getWidth() * scale) * 0.5f;
+        float dy = (height - source.getHeight() * scale) * 0.5f;
+        Matrix matrix = new Matrix();
+        matrix.setScale(scale, scale);
+        matrix.postTranslate(dx, dy);
+        canvas.drawBitmap(source, matrix, paint);
+        return out;
+    }
+
+    /**
+     * Smooth downscale → light box blur → filtered upscale. Looks soft without
+     * the blocky 28×28 crush that made backgrounds grainy/pixelated.
+     */
+    private static Bitmap softBlur(Bitmap source, int width, int height) {
+        // Work near half-res, then blur a modestly reduced plate so the final
+        // upscale stays silky instead of blocky.
+        int workW = Math.max(160, (width * 2) / 3);
+        int workH = Math.max(80, (height * 2) / 3);
+        Bitmap work = source.getWidth() == workW && source.getHeight() == workH
+            ? source
+            : Bitmap.createScaledBitmap(source, workW, workH, true);
+
+        int blurW = Math.max(80, workW / 2);
+        int blurH = Math.max(40, workH / 2);
+        Bitmap small = Bitmap.createScaledBitmap(work, blurW, blurH, true);
+        if (work != source) work.recycle();
+
+        Bitmap blurred = boxBlur(small, 3);
+        if (blurred != small) small.recycle();
+
+        // Intermediate upscale reduces ringing before the final size.
+        int midW = Math.max(blurW, (width * 3) / 4);
+        int midH = Math.max(blurH, (height * 3) / 4);
+        Bitmap mid = Bitmap.createScaledBitmap(blurred, midW, midH, true);
+        if (mid != blurred) blurred.recycle();
+
+        Bitmap soft = Bitmap.createScaledBitmap(mid, width, height, true);
+        if (soft != mid) mid.recycle();
+        return soft;
+    }
+
+    /** Separable box blur — fast enough for the reduced working bitmap. */
+    private static Bitmap boxBlur(Bitmap src, int radius) {
+        if (src == null || radius < 1) return src;
+        int w = src.getWidth();
+        int h = src.getHeight();
+        int[] pix = new int[w * h];
+        int[] out = new int[w * h];
+        src.getPixels(pix, 0, w, 0, 0, w, h);
+
+        int div = radius * 2 + 1;
+        for (int y = 0; y < h; y++) {
+            int r = 0, g = 0, b = 0;
+            int row = y * w;
+            for (int i = -radius; i <= radius; i++) {
+                int p = pix[row + clamp(i, 0, w - 1)];
+                r += (p >> 16) & 0xff;
+                g += (p >> 8) & 0xff;
+                b += p & 0xff;
+            }
+            for (int x = 0; x < w; x++) {
+                out[row + x] =
+                    (0xff << 24) |
+                    ((r / div) << 16) |
+                    ((g / div) << 8) |
+                    (b / div);
+                int p1 = pix[row + clamp(x + radius + 1, 0, w - 1)];
+                int p2 = pix[row + clamp(x - radius, 0, w - 1)];
+                r += ((p1 >> 16) & 0xff) - ((p2 >> 16) & 0xff);
+                g += ((p1 >> 8) & 0xff) - ((p2 >> 8) & 0xff);
+                b += (p1 & 0xff) - (p2 & 0xff);
+            }
+        }
+
+        for (int x = 0; x < w; x++) {
+            int r = 0, g = 0, b = 0;
+            for (int i = -radius; i <= radius; i++) {
+                int p = out[clamp(i, 0, h - 1) * w + x];
+                r += (p >> 16) & 0xff;
+                g += (p >> 8) & 0xff;
+                b += p & 0xff;
+            }
+            for (int y = 0; y < h; y++) {
+                pix[y * w + x] =
+                    (0xff << 24) |
+                    ((r / div) << 16) |
+                    ((g / div) << 8) |
+                    (b / div);
+                int p1 = out[clamp(y + radius + 1, 0, h - 1) * w + x];
+                int p2 = out[clamp(y - radius, 0, h - 1) * w + x];
+                r += ((p1 >> 16) & 0xff) - ((p2 >> 16) & 0xff);
+                g += ((p1 >> 8) & 0xff) - ((p2 >> 8) & 0xff);
+                b += (p1 & 0xff) - (p2 & 0xff);
+            }
+        }
+
+        Bitmap result = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        result.setPixels(pix, 0, w, 0, 0, w, h);
+        return result;
+    }
+
+    private static int clamp(int value, int min, int max) {
+        return Math.max(min, Math.min(max, value));
     }
 
     private static Bitmap brandedIdleBackground(Context context) {
