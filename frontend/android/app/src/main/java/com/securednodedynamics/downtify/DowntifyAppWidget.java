@@ -15,6 +15,7 @@ import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
+import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Shader;
@@ -25,30 +26,36 @@ import android.util.TypedValue;
 import android.view.KeyEvent;
 import android.widget.RemoteViews;
 import androidx.media.session.MediaButtonReceiver;
-import androidx.palette.graphics.Palette;
 import java.io.File;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Spotify-style now-playing home widget.
  *
  * Metadata/cover are pushed from the WebView via {@link WidgetBridgePlugin}.
- * Transport prefers a live WebView / Capgo media session so controls do not
- * foreground the app; cold start still opens {@link MainActivity}.
+ * Active tracks use a blurred album-art background that crossfades on change.
  */
 public class DowntifyAppWidget extends AppWidgetProvider {
 
-    private static final int DEFAULT_BG = 0xFF121212;
     private static final int COVER_SIZE_PX = 360;
     private static final float COVER_RADIUS_DP = 14f;
     private static final float CARD_RADIUS_DP = 24f;
+    private static final int BG_WIDTH_DP = 560;
+    private static final int BG_HEIGHT_DP = 240;
+    private static final int CROSSFADE_STEPS = 8;
+    private static final long CROSSFADE_FRAME_MS = 42L;
 
     private static final ExecutorService COVER_EXEC =
         Executors.newSingleThreadExecutor();
+    private static final AtomicInteger BG_GEN = new AtomicInteger(0);
+
+    private static volatile Bitmap lastBackground;
+    private static volatile String lastBackgroundKey = "";
 
     @Override
     public void onUpdate(
@@ -95,16 +102,12 @@ public class DowntifyAppWidget extends AppWidgetProvider {
                 optimisticallyTogglePlaying(context);
             }
 
-            // Prefer in-process JS so controls never steal focus like Spotify.
             if (MainActivity.dispatchWidgetActionIfAlive(cmd, "player")) {
                 return;
             }
 
-            // Capgo MediaSessionService may still be alive while the activity is not.
             dispatchMediaButton(context, mediaAction, keyCode);
 
-            // If we already have now-playing state, avoid foregrounding the app.
-            // Tap artwork / empty area still opens the player when needed.
             if (WidgetSnapshot.prefs(context).getBoolean("has_track", false)) {
                 return;
             }
@@ -143,7 +146,6 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         boolean hasTrack = prefs.getBoolean("has_track", false);
         boolean hasCoverFile = prefs.getBoolean("has_cover_file", false);
         String coverUrl = prefs.getString("cover_url", "");
-        int bgColor = prefs.getInt("bg_color", DEFAULT_BG);
 
         RemoteViews views = new RemoteViews(
             context.getPackageName(),
@@ -162,23 +164,95 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         }
         views.setTextViewText(R.id.widget_title, title);
         views.setTextViewText(R.id.widget_artist, artist);
-
         views.setImageViewResource(
             R.id.widget_play,
             playing ? R.drawable.ic_widget_pause : R.drawable.ic_widget_play
         );
 
-        Bitmap bg = roundedCardBitmap(
-            context,
-            bgColor,
-            CARD_RADIUS_DP,
-            520,
-            220
-        );
-        if (bg != null) {
-            views.setImageViewBitmap(R.id.widget_bg, bg);
+        bindClicks(context, views, appWidgetId);
+
+        Bitmap coverBitmap = null;
+        Bitmap coverSource = null;
+        if (hasCoverFile) {
+            coverSource = loadScaledCover(WidgetSnapshot.coverFile(context));
+            if (coverSource != null) {
+                coverBitmap = roundCorners(
+                    context,
+                    coverSource.copy(Bitmap.Config.ARGB_8888, false),
+                    COVER_RADIUS_DP
+                );
+            }
         }
 
+        String bgKey;
+        Bitmap targetBg;
+        if (coverBitmap != null && coverSource != null) {
+            views.setImageViewBitmap(R.id.widget_cover, coverBitmap);
+            bgKey = backgroundKey(title, artist, coverUrl, true);
+            targetBg = blurredArtBackground(context, coverSource);
+        } else {
+            Bitmap fallback = roundedLauncherFallback(context);
+            if (fallback != null) {
+                views.setImageViewBitmap(R.id.widget_cover, fallback);
+            } else {
+                views.setImageViewResource(R.id.widget_cover, R.mipmap.ic_launcher);
+            }
+            bgKey = hasTrack
+                ? backgroundKey(title, artist, coverUrl, false)
+                : "idle";
+            targetBg = brandedIdleBackground(context);
+        }
+
+        // Keep the previous art on screen while the crossfade runs.
+        Bitmap immediateBg = lastBackground != null ? lastBackground : targetBg;
+        if (immediateBg != null) {
+            views.setImageViewBitmap(R.id.widget_bg, immediateBg);
+        }
+        manager.updateAppWidget(appWidgetId, views);
+
+        if (targetBg != null) {
+            transitionBackground(context, targetBg, bgKey);
+        }
+
+        if (
+            coverBitmap == null &&
+            hasTrack &&
+            coverUrl != null &&
+            coverUrl.startsWith("http")
+        ) {
+            final String url = coverUrl;
+            final String trackTitle = title;
+            final String trackArtist = artist;
+            COVER_EXEC.execute(() -> {
+                Bitmap source = downloadCoverSource(url);
+                if (source == null) return;
+                Bitmap rounded = roundCorners(
+                    context,
+                    source.copy(Bitmap.Config.ARGB_8888, false),
+                    COVER_RADIUS_DP
+                );
+                Bitmap artBg = blurredArtBackground(context, source);
+                String key = backgroundKey(trackTitle, trackArtist, url, true);
+                if (rounded != null) {
+                    RemoteViews coverViews = new RemoteViews(
+                        context.getPackageName(),
+                        R.layout.widget_downtify
+                    );
+                    coverViews.setImageViewBitmap(R.id.widget_cover, rounded);
+                    pushCoverToAll(context, coverViews);
+                }
+                if (artBg != null) {
+                    transitionBackground(context, artBg, key);
+                }
+            });
+        }
+    }
+
+    private static void bindClicks(
+        Context context,
+        RemoteViews views,
+        int appWidgetId
+    ) {
         views.setOnClickPendingIntent(
             R.id.widget_root,
             openPending(context, "player", appWidgetId, 10)
@@ -199,81 +273,107 @@ public class DowntifyAppWidget extends AppWidgetProvider {
             R.id.widget_prev,
             actionPending(context, WidgetSnapshot.ACTION_PREV, appWidgetId, 13)
         );
+    }
 
-        Bitmap coverBitmap = null;
-        if (hasCoverFile) {
-            coverBitmap = decodeCoverFile(context, WidgetSnapshot.coverFile(context));
-        }
-        if (coverBitmap != null) {
-            views.setImageViewBitmap(R.id.widget_cover, coverBitmap);
-            applyPaletteBackground(context, manager, appWidgetId, views, coverBitmap);
-        } else {
-            Bitmap fallback = roundedLauncherFallback(context);
-            if (fallback != null) {
-                views.setImageViewBitmap(R.id.widget_cover, fallback);
-            } else {
-                views.setImageViewResource(R.id.widget_cover, R.mipmap.ic_launcher);
-            }
-            manager.updateAppWidget(appWidgetId, views);
+    private static String backgroundKey(
+        String title,
+        String artist,
+        String coverUrl,
+        boolean hasArt
+    ) {
+        return (hasArt ? "art:" : "plain:") +
+        String.valueOf(title) +
+        "|" +
+        String.valueOf(artist) +
+        "|" +
+        String.valueOf(coverUrl);
+    }
+
+    private static void transitionBackground(
+        Context context,
+        Bitmap nextBg,
+        String nextKey
+    ) {
+        if (nextBg == null) return;
+        Bitmap from = lastBackground;
+        if (from == null || nextKey.equals(lastBackgroundKey)) {
+            lastBackground = nextBg;
+            lastBackgroundKey = nextKey;
+            pushBackgroundToAll(context, nextBg);
+            return;
         }
 
-        if (
-            coverBitmap == null &&
-            coverUrl != null &&
-            coverUrl.startsWith("http")
-        ) {
-            final String url = coverUrl;
-            COVER_EXEC.execute(() -> {
-                Bitmap bitmap = downloadCover(context, url);
-                if (bitmap == null) return;
-                RemoteViews coverViews = new RemoteViews(
-                    context.getPackageName(),
-                    R.layout.widget_downtify
-                );
-                coverViews.setImageViewBitmap(R.id.widget_cover, bitmap);
-                int tint = extractBackgroundColor(bitmap);
-                WidgetSnapshot.prefs(context)
-                    .edit()
-                    .putInt("bg_color", tint)
-                    .apply();
-                Bitmap tintBg = roundedCardBitmap(
-                    context,
-                    tint,
-                    CARD_RADIUS_DP,
-                    520,
-                    220
-                );
-                if (tintBg != null) {
-                    coverViews.setImageViewBitmap(R.id.widget_bg, tintBg);
+        final int generation = BG_GEN.incrementAndGet();
+        final Bitmap start = from;
+        final Bitmap end = nextBg;
+        COVER_EXEC.execute(() -> {
+            Bitmap previousFrame = null;
+            for (int step = 1; step <= CROSSFADE_STEPS; step++) {
+                if (generation != BG_GEN.get()) {
+                    if (previousFrame != null && previousFrame != start && previousFrame != end) {
+                        previousFrame.recycle();
+                    }
+                    return;
                 }
-                AppWidgetManager.getInstance(context).partiallyUpdateAppWidget(
-                    appWidgetId,
-                    coverViews
-                );
-            });
+                float t = step / (float) CROSSFADE_STEPS;
+                float eased = t * t * (3f - 2f * t);
+                Bitmap frame = blendBitmaps(start, end, eased);
+                if (frame == null) continue;
+                pushBackgroundToAll(context, frame);
+                if (
+                    previousFrame != null &&
+                    previousFrame != start &&
+                    previousFrame != end &&
+                    previousFrame != frame
+                ) {
+                    previousFrame.recycle();
+                }
+                previousFrame = frame;
+                try {
+                    Thread.sleep(CROSSFADE_FRAME_MS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            }
+            if (generation != BG_GEN.get()) return;
+            lastBackground = end;
+            lastBackgroundKey = nextKey;
+            pushBackgroundToAll(context, end);
+            if (
+                previousFrame != null &&
+                previousFrame != start &&
+                previousFrame != end
+            ) {
+                previousFrame.recycle();
+            }
+        });
+    }
+
+    private static void pushBackgroundToAll(Context context, Bitmap bg) {
+        if (bg == null) return;
+        AppWidgetManager manager = AppWidgetManager.getInstance(context);
+        ComponentName name = new ComponentName(context, DowntifyAppWidget.class);
+        int[] ids = manager.getAppWidgetIds(name);
+        if (ids == null || ids.length == 0) return;
+        RemoteViews views = new RemoteViews(
+            context.getPackageName(),
+            R.layout.widget_downtify
+        );
+        views.setImageViewBitmap(R.id.widget_bg, bg);
+        for (int id : ids) {
+            manager.partiallyUpdateAppWidget(id, views);
         }
     }
 
-    private static void applyPaletteBackground(
-        Context context,
-        AppWidgetManager manager,
-        int appWidgetId,
-        RemoteViews views,
-        Bitmap coverBitmap
-    ) {
-        int tint = extractBackgroundColor(coverBitmap);
-        WidgetSnapshot.prefs(context).edit().putInt("bg_color", tint).apply();
-        Bitmap tintBg = roundedCardBitmap(
-            context,
-            tint,
-            CARD_RADIUS_DP,
-            520,
-            220
-        );
-        if (tintBg != null) {
-            views.setImageViewBitmap(R.id.widget_bg, tintBg);
+    private static void pushCoverToAll(Context context, RemoteViews coverViews) {
+        AppWidgetManager manager = AppWidgetManager.getInstance(context);
+        ComponentName name = new ComponentName(context, DowntifyAppWidget.class);
+        int[] ids = manager.getAppWidgetIds(name);
+        if (ids == null) return;
+        for (int id : ids) {
+            manager.partiallyUpdateAppWidget(id, coverViews);
         }
-        manager.updateAppWidget(appWidgetId, views);
     }
 
     private static void optimisticallyTogglePlaying(Context context) {
@@ -398,7 +498,7 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         }
     }
 
-    private static Bitmap decodeCoverFile(Context context, File file) {
+    private static Bitmap loadScaledCover(File file) {
         if (file == null || !file.isFile()) return null;
         try {
             Bitmap raw = BitmapFactory.decodeFile(file.getAbsolutePath());
@@ -410,13 +510,13 @@ public class DowntifyAppWidget extends AppWidgetProvider {
                 true
             );
             if (scaled != raw) raw.recycle();
-            return roundCorners(context, scaled, COVER_RADIUS_DP);
+            return scaled;
         } catch (Exception ignored) {
             return null;
         }
     }
 
-    private static Bitmap downloadCover(Context context, String coverUrl) {
+    private static Bitmap downloadCoverSource(String coverUrl) {
         HttpURLConnection conn = null;
         try {
             URL url = new URL(coverUrl);
@@ -434,7 +534,7 @@ public class DowntifyAppWidget extends AppWidgetProvider {
                     true
                 );
                 if (scaled != raw) raw.recycle();
-                return roundCorners(context, scaled, COVER_RADIUS_DP);
+                return scaled;
             }
         } catch (Exception ignored) {
             return null;
@@ -443,35 +543,158 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         }
     }
 
-    private static int extractBackgroundColor(Bitmap bitmap) {
-        if (bitmap == null) return DEFAULT_BG;
-        try {
-            Palette palette = Palette.from(bitmap).clearFilters().generate();
-            // Prefer a still-colorful dark tint (Spotify-like), not near-black.
-            int color = palette.getDarkVibrantColor(0);
-            if (color == 0) color = palette.getVibrantColor(0);
-            if (color == 0) color = palette.getMutedColor(0);
-            if (color == 0) color = palette.getDarkMutedColor(DEFAULT_BG);
-            return blendTowardBlack(color, 0.28f);
-        } catch (Exception ignored) {
-            return DEFAULT_BG;
+    private static Bitmap blurredArtBackground(Context context, Bitmap cover) {
+        if (cover == null) return brandedIdleBackground(context);
+        float density = context.getResources().getDisplayMetrics().density;
+        int width = Math.max(1, Math.round(BG_WIDTH_DP * density));
+        int height = Math.max(1, Math.round(BG_HEIGHT_DP * density));
+        float radius = CARD_RADIUS_DP * density;
+
+        // Cheap, reliable blur: crush then scale back up.
+        Bitmap tiny = Bitmap.createScaledBitmap(cover, 28, 28, true);
+        Bitmap soft = Bitmap.createScaledBitmap(tiny, width, height, true);
+        if (tiny != cover) tiny.recycle();
+
+        Bitmap output = Bitmap.createBitmap(
+            width,
+            height,
+            Bitmap.Config.ARGB_8888
+        );
+        Canvas canvas = new Canvas(output);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        RectF rect = new RectF(0, 0, width, height);
+
+        // Clip to rounded card.
+        Bitmap clipped = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        Canvas clipCanvas = new Canvas(clipped);
+        Paint clipPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        clipPaint.setColor(Color.BLACK);
+        clipCanvas.drawRoundRect(rect, radius, radius, clipPaint);
+        clipPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
+        clipCanvas.drawBitmap(soft, null, rect, clipPaint);
+        if (soft != cover) soft.recycle();
+
+        canvas.drawBitmap(clipped, 0, 0, paint);
+        clipped.recycle();
+
+        // Darken + brand-tint veil so text/controls stay readable.
+        Paint veil = new Paint(Paint.ANTI_ALIAS_FLAG);
+        veil.setShader(
+            new LinearGradient(
+                0,
+                0,
+                width,
+                height,
+                Color.argb(150, 6, 14, 12),
+                Color.argb(175, 4, 10, 8),
+                Shader.TileMode.CLAMP
+            )
+        );
+        canvas.drawRoundRect(rect, radius, radius, veil);
+
+        Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        glow.setShader(
+            new RadialGradient(
+                width * 0.2f,
+                height * 0.15f,
+                Math.max(width, height) * 0.55f,
+                Color.argb(55, 46, 204, 113),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        );
+        canvas.drawRoundRect(rect, radius, radius, glow);
+        return output;
+    }
+
+    private static Bitmap brandedIdleBackground(Context context) {
+        float density = context.getResources().getDisplayMetrics().density;
+        int width = Math.max(1, Math.round(BG_WIDTH_DP * density));
+        int height = Math.max(1, Math.round(BG_HEIGHT_DP * density));
+        float radius = CARD_RADIUS_DP * density;
+
+        Bitmap bitmap = Bitmap.createBitmap(
+            width,
+            height,
+            Bitmap.Config.ARGB_8888
+        );
+        Canvas canvas = new Canvas(bitmap);
+        RectF rect = new RectF(0, 0, width, height);
+
+        Paint base = new Paint(Paint.ANTI_ALIAS_FLAG);
+        base.setShader(
+            new LinearGradient(
+                0,
+                0,
+                width,
+                height,
+                Color.rgb(16, 24, 32),
+                Color.rgb(7, 20, 12),
+                Shader.TileMode.CLAMP
+            )
+        );
+        canvas.drawRoundRect(rect, radius, radius, base);
+
+        Paint glow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        glow.setShader(
+            new RadialGradient(
+                width * 0.78f,
+                height * 0.2f,
+                Math.max(width, height) * 0.62f,
+                Color.argb(70, 46, 204, 113),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        );
+        canvas.drawRoundRect(rect, radius, radius, glow);
+
+        Paint glow2 = new Paint(Paint.ANTI_ALIAS_FLAG);
+        glow2.setShader(
+            new RadialGradient(
+                width * 0.12f,
+                height * 0.85f,
+                Math.max(width, height) * 0.45f,
+                Color.argb(40, 46, 204, 113),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        );
+        canvas.drawRoundRect(rect, radius, radius, glow2);
+
+        Paint sheen = new Paint(Paint.ANTI_ALIAS_FLAG);
+        sheen.setShader(
+            new LinearGradient(
+                0,
+                0,
+                0,
+                height * 0.5f,
+                Color.argb(36, 255, 255, 255),
+                Color.TRANSPARENT,
+                Shader.TileMode.CLAMP
+            )
+        );
+        canvas.drawRoundRect(rect, radius, radius, sheen);
+        return bitmap;
+    }
+
+    private static Bitmap blendBitmaps(Bitmap from, Bitmap to, float amount) {
+        if (from == null) return to;
+        if (to == null) return from;
+        float t = Math.max(0f, Math.min(1f, amount));
+        int width = to.getWidth();
+        int height = to.getHeight();
+        Bitmap scaledFrom = from;
+        if (from.getWidth() != width || from.getHeight() != height) {
+            scaledFrom = Bitmap.createScaledBitmap(from, width, height, true);
         }
-    }
-
-    private static int blendTowardBlack(int color, float amount) {
-        float t = Math.max(0f, Math.min(1f, amount));
-        int r = Math.round(Color.red(color) * (1f - t));
-        int g = Math.round(Color.green(color) * (1f - t));
-        int b = Math.round(Color.blue(color) * (1f - t));
-        return Color.rgb(r, g, b);
-    }
-
-    private static int lighten(int color, float amount) {
-        float t = Math.max(0f, Math.min(1f, amount));
-        int r = Math.round(Color.red(color) + (255 - Color.red(color)) * t);
-        int g = Math.round(Color.green(color) + (255 - Color.green(color)) * t);
-        int b = Math.round(Color.blue(color) + (255 - Color.blue(color)) * t);
-        return Color.rgb(r, g, b);
+        Bitmap out = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(out);
+        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
+        canvas.drawBitmap(scaledFrom, 0, 0, paint);
+        paint.setAlpha(Math.round(255f * t));
+        canvas.drawBitmap(to, 0, 0, paint);
+        if (scaledFrom != from) scaledFrom.recycle();
+        return out;
     }
 
     private static Bitmap roundCorners(
@@ -499,70 +722,6 @@ public class DowntifyAppWidget extends AppWidgetProvider {
         canvas.drawRoundRect(rectF, radius, radius, paint);
         paint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.SRC_IN));
         canvas.drawBitmap(source, rect, rect, paint);
-        if (output != source) source.recycle();
         return output;
-    }
-
-    private static Bitmap roundedCardBitmap(
-        Context context,
-        int color,
-        float radiusDp,
-        int widthDp,
-        int heightDp
-    ) {
-        float density = context.getResources().getDisplayMetrics().density;
-        int width = Math.max(1, Math.round(widthDp * density));
-        int height = Math.max(1, Math.round(heightDp * density));
-        float radius = radiusDp * density;
-        int base = color | 0xFF000000;
-        int top = lighten(base, 0.16f);
-        int bottom = blendTowardBlack(base, 0.22f);
-
-        Bitmap bitmap = Bitmap.createBitmap(
-            width,
-            height,
-            Bitmap.Config.ARGB_8888
-        );
-        Canvas canvas = new Canvas(bitmap);
-        Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        RectF rect = new RectF(0, 0, width, height);
-        paint.setShader(
-            new LinearGradient(
-                0,
-                0,
-                width * 0.15f,
-                height,
-                top,
-                bottom,
-                Shader.TileMode.CLAMP
-            )
-        );
-        canvas.drawRoundRect(rect, radius, radius, paint);
-
-        // Soft top highlight for a glassier card edge.
-        Paint shine = new Paint(Paint.ANTI_ALIAS_FLAG);
-        shine.setShader(
-            new LinearGradient(
-                0,
-                0,
-                0,
-                height * 0.45f,
-                Color.argb(48, 255, 255, 255),
-                Color.TRANSPARENT,
-                Shader.TileMode.CLAMP
-            )
-        );
-        canvas.drawRoundRect(rect, radius, radius, shine);
-
-        // Subtle brand-green edge accent on the left.
-        Paint accent = new Paint(Paint.ANTI_ALIAS_FLAG);
-        accent.setColor(Color.argb(70, 46, 204, 113));
-        canvas.drawRoundRect(
-            new RectF(0, 0, Math.max(radius, density * 5f), height),
-            radius,
-            radius,
-            accent
-        );
-        return bitmap;
     }
 }

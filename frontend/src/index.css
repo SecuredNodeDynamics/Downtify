@@ -481,15 +481,24 @@
   }
 
   .settings-tab-btn {
-    @apply shrink-0 whitespace-nowrap rounded-full px-3 py-2.5 text-center text-sm font-medium leading-tight text-base-content/60 transition-colors hover:text-base-content;
+    @apply rounded-full px-2.5 py-2.5 text-center text-sm font-medium leading-tight text-base-content/60 transition-colors hover:bg-white/5 hover:text-base-content sm:px-3;
+  }
+
+  /* Desktop/full row: stretch tabs evenly across the shell (segmented control). */
+  .settings-tab-shell > .settings-tab-btn:not(.settings-tab-more) {
+    @apply min-w-0 flex-1 truncate;
+  }
+
+  .settings-tab-measure .settings-tab-btn {
+    @apply shrink-0 whitespace-nowrap;
   }
 
   .settings-tab-more {
-    @apply flex h-[2.625rem] w-[2.625rem] items-center justify-center px-0;
+    @apply flex h-[2.625rem] w-[2.625rem] shrink-0 items-center justify-center px-0;
   }
 
   .settings-tab-btn-active {
-    @apply bg-primary text-primary-content shadow-glow-sm hover:text-primary-content;
+    @apply bg-primary text-primary-content shadow-glow-sm hover:bg-primary hover:text-primary-content;
   }
 
   #mobile-search-sheet:checked + .mobile-search-modal {
