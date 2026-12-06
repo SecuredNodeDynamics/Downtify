@@ -220,6 +220,18 @@ def test_admin_api_paths() -> None:
     assert not is_admin_api_path(
         '/api/metadata/artist-images/folder-preview'
     )
+    assert not is_admin_api_path('/api/metadata/artist-images/preview')
     assert is_admin_api_path('/api/auth/users')
     assert is_admin_api_path('/api/auth/users/3')
     assert not is_admin_api_path('/api/auth/me')
+
+
+def test_public_image_api_paths() -> None:
+    from downtify.auth import is_public_api_path
+
+    assert is_public_api_path('/api/image-proxy')
+    assert is_public_api_path('/api/library/artist-cover')
+    assert is_public_api_path('/api/library/cover')
+    assert is_public_api_path('/api/metadata/artist-images/folder-preview')
+    assert is_public_api_path('/api/metadata/artist-images/preview')
+    assert not is_public_api_path('/api/library/files')

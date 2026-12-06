@@ -85,7 +85,7 @@ describe('coverSourcesForNowPlaying', () => {
     ])
   })
 
-  it('prefers the embedded image proxy for standalone native remote artwork', async () => {
+  it('prefers direct CDN artwork on standalone native builds', async () => {
     const { isCapacitorNative, usesEmbeddedServer } =
       await import('../model/serverConnection.js')
     isCapacitorNative.mockReturnValue(true)
@@ -95,10 +95,10 @@ describe('coverSourcesForNowPlaying', () => {
 
     const sources = API.remoteCoverSources(remote, 192)
 
-    expect(sources.src).toContain('/api/image-proxy?')
-    expect(sources.fallbacks).toEqual([
-      'https://yt3.googleusercontent.com/example=w192-h192-l90-rj',
-    ])
+    expect(sources.src).toBe(
+      'https://yt3.googleusercontent.com/example=w192-h192-l90-rj'
+    )
+    expect(sources.fallbacks[0]).toContain('/api/image-proxy?')
   })
 
   it('prefers direct artwork for server-connected native remote artwork', async () => {

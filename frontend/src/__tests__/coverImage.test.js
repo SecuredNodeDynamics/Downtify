@@ -6,6 +6,7 @@ import {
   getCachedCoverDisplay,
   invalidateFailedCoverDisplays,
   rememberCoverDisplay,
+  requiresAuthenticatedImageFetch,
   resolveImageSrc,
 } from '../model/imageLoader'
 
@@ -52,7 +53,7 @@ describe('imageLoader cover cache', () => {
 })
 
 describe('canLoadImageDirectly', () => {
-  it('allows same-origin server URLs on native', async () => {
+  it('allows same-origin /cover URLs on native but not /api/ artwork', async () => {
     const { isCapacitorNative } = await import('../model/serverConnection.js')
     isCapacitorNative.mockReturnValue(true)
 
@@ -61,14 +62,30 @@ describe('canLoadImageDirectly', () => {
         'http://downtify.local:8000/cover?artist=Test&file=track.mp3'
       )
     ).toBe(true)
+    expect(
+      canLoadImageDirectly(
+        'http://downtify.local:8000/api/library/artist-cover?folder=Test'
+      )
+    ).toBe(false)
+    expect(
+      canLoadImageDirectly(
+        'http://downtify.local:8000/api/image-proxy?url=https%3A%2F%2Fi.scdn.co%2Fimage%2Fabc'
+      )
+    ).toBe(false)
     expect(canLoadImageDirectly('https://i.scdn.co/image/abc')).toBe(false)
   })
 
-  it('allows any HTTP URL on web', async () => {
+  it('allows any HTTP URL on web except authenticated /api/ artwork', async () => {
     const { isCapacitorNative } = await import('../model/serverConnection.js')
     isCapacitorNative.mockReturnValue(false)
 
     expect(canLoadImageDirectly('https://i.scdn.co/image/abc')).toBe(true)
+    expect(
+      canLoadImageDirectly('/api/library/artist-cover?folder=Test')
+    ).toBe(false)
+    expect(requiresAuthenticatedImageFetch('/api/image-proxy?url=x')).toBe(
+      true
+    )
   })
 })
 

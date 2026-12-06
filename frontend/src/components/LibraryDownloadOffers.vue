@@ -46,6 +46,7 @@
           <CoverImage
             v-if="item.cover_url"
             :src="coverSrc(item.cover_url)"
+            :fallbacks="coverFallbacks(item.cover_url)"
             :alt="item.name"
             img-class="absolute inset-0 h-full w-full object-cover"
           >
@@ -168,7 +169,11 @@ const downloadableItems = computed(() =>
 const { trackCountFor } = useAlbumTrackCounts(visibleItems)
 
 function coverSrc(url) {
-  return API.mediaUrl(url)
+  return API.remoteCoverSources(url).src
+}
+
+function coverFallbacks(url) {
+  return API.remoteCoverSources(url).fallbacks
 }
 
 function artistsLabel(item) {

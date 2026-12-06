@@ -452,6 +452,7 @@
                     <CoverImage
                       v-if="item.song.cover_url"
                       :src="coverSrc(item.song.cover_url)"
+                      :fallbacks="coverFallbacks(item.song.cover_url)"
                       :alt="item.song.name"
                       img-class="h-full w-full object-cover"
                     >
@@ -569,6 +570,7 @@
                       <CoverImage
                         v-if="item.song?.cover_url"
                         :src="coverSrc(item.song.cover_url)"
+                        :fallbacks="coverFallbacks(item.song.cover_url)"
                         :alt="item.title"
                         img-class="h-full w-full object-cover"
                       >
@@ -706,6 +708,7 @@
                       <CoverImage
                         v-if="item.song?.cover_url"
                         :src="coverSrc(item.song.cover_url)"
+                        :fallbacks="coverFallbacks(item.song.cover_url)"
                         :alt="item.title"
                         img-class="h-full w-full object-cover"
                       >
@@ -749,6 +752,7 @@
                       <CoverImage
                         v-if="item.song?.cover_url"
                         :src="coverSrc(item.song.cover_url)"
+                        :fallbacks="coverFallbacks(item.song.cover_url)"
                         :alt="item.title"
                         img-class="h-full w-full object-cover"
                       >
@@ -954,7 +958,11 @@ const manageCountLabel = computed(() => {
 const retryableFailedHistory = computed(() => failedHistory.value)
 
 function coverSrc(url) {
-  return API.mediaUrl(url)
+  return API.remoteCoverSources(url).src
+}
+
+function coverFallbacks(url) {
+  return API.remoteCoverSources(url).fallbacks
 }
 
 function coverSourcesFor(file) {

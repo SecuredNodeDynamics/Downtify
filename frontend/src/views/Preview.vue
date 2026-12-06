@@ -30,10 +30,13 @@
           v-if="type !== 'track'"
           class="surface rounded-2xl p-5 mb-6 flex gap-5 items-center"
         >
-          <img
+          <CoverImage
             v-if="tracks[0]?.cover_url"
             :src="coverSrc(tracks[0]?.cover_url)"
-            class="h-20 w-20 rounded-xl object-cover shrink-0 shadow-lg"
+            :fallbacks="coverFallbacks(tracks[0]?.cover_url)"
+            :alt="tracks[0]?.album_name || ''"
+            img-class="h-20 w-20 rounded-xl object-cover shrink-0 shadow-lg"
+            eager
           />
           <div class="flex-1 min-w-0">
             <p
@@ -81,13 +84,20 @@
               class="relative shrink-0 rounded-xl overflow-hidden bg-base-content/10"
               :class="type === 'track' ? 'h-20 w-20' : 'h-14 w-14'"
             >
-              <img
+              <CoverImage
                 v-if="song.cover_url"
                 :src="coverSrc(song.cover_url)"
+                :fallbacks="coverFallbacks(song.cover_url)"
                 :alt="song.name"
-                class="h-full w-full object-cover"
-                loading="lazy"
-              />
+                img-class="h-full w-full object-cover"
+              >
+                <template #fallback>
+                  <Icon
+                    icon="clarity:music-note-line"
+                    class="h-6 w-6 text-base-content/30"
+                  />
+                </template>
+              </CoverImage>
               <div
                 v-else
                 class="h-full w-full flex items-center justify-center text-base-content/30"
@@ -199,10 +209,13 @@
         class="fixed bottom-0 left-0 right-0 z-50 surface border-t border-base-content/10 px-4 py-3 flex items-center gap-4 shadow-2xl"
       >
         <!-- Cover -->
-        <img
+        <CoverImage
           v-if="currentTrack.cover_url"
           :src="coverSrc(currentTrack.cover_url)"
-          class="h-10 w-10 rounded-lg object-cover shrink-0"
+          :fallbacks="coverFallbacks(currentTrack.cover_url)"
+          :alt="currentTrack.name || ''"
+          img-class="h-10 w-10 rounded-lg object-cover shrink-0"
+          eager
         />
 
         <!-- Info -->
@@ -291,6 +304,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Icon } from '@iconify/vue'
 
 import Navbar from '/src/components/Navbar.vue'
+import CoverImage from '/src/components/CoverImage.vue'
 import { useDownloadManager } from '../model/download'
 import { useProgressTracker } from '../model/download'
 import { useLibraryOwnership } from '../model/libraryOwnership'
@@ -302,7 +316,11 @@ const dm = useDownloadManager()
 const pt = useProgressTracker()
 
 function coverSrc(url) {
-  return API.mediaUrl(url)
+  return API.remoteCoverSources(url).src
+}
+
+function coverFallbacks(url) {
+  return API.remoteCoverSources(url).fallbacks
 }
 
 // ── State ────────────────────────────────────────────────────────────────────

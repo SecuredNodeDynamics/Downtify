@@ -7,7 +7,6 @@ import {
   getServerConfig,
   isCapacitorNative,
   needsServerConnection,
-  usesEmbeddedServer,
   usesCustomServerUrl,
 } from './serverConnection.js'
 import { failOverToPublicServerRoute } from './serverRouteAuto.js'
@@ -756,10 +755,11 @@ function remoteCoverSources(url, size = SEARCH_THUMBNAIL_SIZE) {
   const proxied = `${base}/api/image-proxy?${new URLSearchParams({
     url: remote,
   })}`
-  const urls =
-    isCapacitorNative() && !usesEmbeddedServer()
-      ? [remote, proxied]
-      : [proxied, remote]
+  // Native clients (embedded APK and server-connected) fetch CDN artwork through
+  // Capacitor's HTTP bridge. Prefer the direct URL so covers do not depend on the
+  // backend's outbound /api/image-proxy fetch, which is unreliable on Android.
+  // Web still prefers the proxy for hotlink/CORS-safe <img> loads.
+  const urls = isCapacitorNative() ? [remote, proxied] : [proxied, remote]
   return Object.freeze({
     src: urls[0],
     fallbacks: Object.freeze([...new Set(urls.slice(1))]),

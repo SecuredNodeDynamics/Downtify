@@ -45,6 +45,7 @@
               <CoverImage
                 v-if="album.cover_url"
                 :src="coverSrc(album.cover_url)"
+                :fallbacks="coverFallbacks(album.cover_url)"
                 :alt="album.name"
                 img-class="h-full w-full shrink-0 object-cover"
               />
@@ -135,7 +136,11 @@ const artistName = computed(
 )
 
 function coverSrc(url) {
-  return API.mediaUrl(url)
+  return API.remoteCoverSources(url).src
+}
+
+function coverFallbacks(url) {
+  return API.remoteCoverSources(url).fallbacks
 }
 
 function albumMeta(album) {

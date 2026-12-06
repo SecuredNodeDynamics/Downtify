@@ -29,6 +29,14 @@ PUBLIC_API_PATHS = frozenset({
     '/api/health',
     '/api/capabilities',
     '/api/check_update',
+    # Album/artist artwork is also served from /cover (outside /api). Keep these
+    # image GETs readable without Bearer so Capacitor <img> tags and WebView
+    # clients that only hold a localStorage token still render covers.
+    '/api/image-proxy',
+    '/api/library/artist-cover',
+    '/api/library/cover',
+    '/api/metadata/artist-images/folder-preview',
+    '/api/metadata/artist-images/preview',
 })
 ADMIN_API_PATHS = frozenset({
     '/api/summary',
@@ -40,11 +48,12 @@ ADMIN_API_PATHS = frozenset({
     '/api/library/genres/cancel',
 })
 ADMIN_API_PREFIXES = ('/api/metadata', '/api/jellyfin', '/api/auth/users')
-# Library tiles load artist photos from this metadata URL (and <img> sends the
-# session cookie). Family profiles must be able to read it; write/scan routes
-# under /api/metadata stay admin-only.
+# Library tiles load artist photos from these metadata URLs (and <img> may not
+# send a Bearer token). Family profiles must be able to read them; write/scan
+# routes under /api/metadata stay admin-only.
 ADMIN_API_PATH_EXCEPTIONS = frozenset({
     '/api/metadata/artist-images/folder-preview',
+    '/api/metadata/artist-images/preview',
 })
 
 

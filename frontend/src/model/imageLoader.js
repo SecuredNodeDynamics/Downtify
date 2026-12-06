@@ -54,11 +54,42 @@ function base64ToBlob(base64, mimeType) {
   return new Blob([bytes], { type: mimeType || 'image/jpeg' })
 }
 
+function isApiImagePath(pathname) {
+  const path = String(pathname || '')
+  return (
+    path === '/api/image-proxy' ||
+    path.startsWith('/api/library/') ||
+    path.startsWith('/api/metadata/')
+  )
+}
+
+/**
+ * Bare <img> tags cannot attach Authorization Bearer tokens. Capacitor clients
+ * authenticate via localStorage tokens (login goes through CapacitorHttp, so
+ * Set-Cookie often never lands in the WebView jar). Force those /api/ image
+ * URLs through CapacitorHttp/fetch with auth headers instead of a direct src.
+ */
+export function requiresAuthenticatedImageFetch(url) {
+  const value = String(url || '').trim()
+  if (!value || value.startsWith('data:') || value.startsWith('blob:')) {
+    return false
+  }
+  try {
+    const parsed = new URL(value, 'http://downtify.local')
+    return isApiImagePath(parsed.pathname)
+  } catch {
+    return false
+  }
+}
+
 export function canLoadImageDirectly(url) {
   const value = String(url || '').trim()
   if (!value || value.startsWith('data:') || value.startsWith('blob:')) {
     return true
   }
+  // Always authenticate /api/ artwork fetches. Even on web with cookies, a
+  // custom remote server origin won't receive the session cookie on <img>.
+  if (requiresAuthenticatedImageFetch(value)) return false
   if (!isCapacitorNative()) return true
   try {
     const target = new URL(value)
@@ -309,6 +340,17 @@ function preloadHttpImage(url) {
   return promise
 }
 
+async function fetchAuthenticatedBrowserBlob(url) {
+  const response = await fetch(url, {
+    credentials: 'include',
+    headers: authHeaders(),
+  })
+  if (!response.ok) {
+    throw new Error(`HTTP ${response.status}`)
+  }
+  return response.blob()
+}
+
 export async function resolveImageSrc(url) {
   const value = String(url || '').trim()
   if (!value) return ''
@@ -336,6 +378,24 @@ export async function resolveImageSrc(url) {
       }
     } catch (error) {
       console.warn('Failed to read persisted image:', value, error)
+    }
+
+    // /api/ artwork may require Authorization when the page origin differs from
+    // the API host. Fetch with headers/cookies and display a blob URL instead of
+    // relying on a bare <img>/Image() preload.
+    if (requiresAuthenticatedImageFetch(value)) {
+      try {
+        const blob = await withCoverFetchSlot(() =>
+          fetchAuthenticatedBrowserBlob(value)
+        )
+        void writePersistedImage(value, blob)
+        const blobUrl = URL.createObjectURL(blob)
+        rememberResolvedUrl(value, blobUrl)
+        return blobUrl
+      } catch (error) {
+        console.warn('Failed to load authenticated image:', value, error)
+        return ''
+      }
     }
 
     try {
