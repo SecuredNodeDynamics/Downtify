@@ -21,6 +21,12 @@ public class AutoGenreBrowseTest {
             "Electronic",
             AutoGenreBrowse.resolveBrowseGenre("chillwave", "ambient")
         );
+        assertEquals("Christmas", AutoGenreBrowse.resolveBrowseGenre("", "xmas"));
+        assertEquals("Christian", AutoGenreBrowse.resolveBrowseGenre("", "gospel"));
+        assertEquals(
+            "Russian",
+            AutoGenreBrowse.resolveBrowseGenre("", "russian pop")
+        );
     }
 
     @Test

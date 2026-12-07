@@ -40,6 +40,12 @@ def test_browse_genre_maps_to_spotify_categories():
     assert browse_genre('Modern Classical') == 'Classical'
     assert browse_genre('Progressive Rock') == 'Rock'
     assert browse_genre('Synth-Pop') == 'Pop'
+    assert browse_genre('Christmas') == 'Christmas'
+    assert browse_genre('xmas') == 'Christmas'
+    assert browse_genre('gospel') == 'Christian'
+    assert browse_genre('worship') == 'Christian'
+    assert browse_genre('russian pop') == 'Russian'
+    assert browse_genre('Russian') == 'Russian'
 
 
 def test_browse_genre_only_returns_fixed_parents():

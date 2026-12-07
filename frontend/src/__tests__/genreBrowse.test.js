@@ -8,8 +8,11 @@ import {
 
 describe('genreBrowse', () => {
   it('exposes a short fixed parent list', () => {
-    expect(BROWSE_GENRES).toHaveLength(20)
+    expect(BROWSE_GENRES).toHaveLength(23)
     expect(GENRE_MIN_TRACKS).toBe(20)
+    expect(BROWSE_GENRES).toEqual(
+      expect.arrayContaining(['Christmas', 'Christian', 'Russian'])
+    )
   })
 
   it('maps micro-tags onto fixed parents only', () => {
@@ -19,6 +22,11 @@ describe('genreBrowse', () => {
     expect(toBrowseGenre('phonk')).toBe('Hip-Hop')
     expect(toBrowseGenre('hiphop')).toBe('Hip-Hop')
     expect(toBrowseGenre('lo-fi')).toBe('Hip-Hop')
+    expect(toBrowseGenre('Christmas')).toBe('Christmas')
+    expect(toBrowseGenre('xmas')).toBe('Christmas')
+    expect(toBrowseGenre('gospel')).toBe('Christian')
+    expect(toBrowseGenre('worship')).toBe('Christian')
+    expect(toBrowseGenre('russian pop')).toBe('Russian')
     expect(toBrowseGenre('Totally Fake')).toBe('')
   })
 

@@ -83,6 +83,18 @@ const GENRE_ART = {
     gradient: 'linear-gradient(135deg, #1d976c 0%, #93f9b9 100%)',
     icon: 'clarity:tags-line',
   },
+  Christmas: {
+    gradient: 'linear-gradient(135deg, #0b3d2e 0%, #c41e3a 55%, #f0f0f0 100%)',
+    icon: 'clarity:star-line',
+  },
+  Christian: {
+    gradient: 'linear-gradient(135deg, #1a2980 0%, #26d0ce 100%)',
+    icon: 'clarity:heart-line',
+  },
+  Russian: {
+    gradient: 'linear-gradient(135deg, #0039a6 0%, #d52b1e 55%, #ffffff 100%)',
+    icon: 'clarity:flag-line',
+  },
 }
 
 const DEFAULT_ART = {

@@ -34,6 +34,9 @@ _BROWSE_GENRES: tuple[str, ...] = (
     'Punk',
     'Soundtrack',
     'World',
+    'Christmas',
+    'Christian',
+    'Russian',
 )
 
 _NON_GENRE_EXACT: frozenset[str] = frozenset({
@@ -168,10 +171,44 @@ _BROWSE_RULES: tuple[tuple[tuple[str, ...], str], ...] = (
         'Soundtrack',
     ),
     (('world', 'afrobeat', 'celtic', 'flamenco', 'bossa nova'), 'World'),
-    (('gospel', 'christian', 'worship'), 'World'),
+    (
+        (
+            'gospel',
+            'christian',
+            'worship',
+            'ccm',
+            'contemporary christian',
+            'christian rock',
+            'christian pop',
+            'praise',
+        ),
+        'Christian',
+    ),
     (('easy listening', 'lounge', 'exotica'), 'Jazz'),
     (('new age',), 'World'),
-    (('holiday', 'christmas', 'xmas'), 'Soundtrack'),
+    (
+        (
+            'holiday',
+            'christmas',
+            'xmas',
+            'x-mas',
+            'noel',
+            'weihnachten',
+            'christmas music',
+        ),
+        'Christmas',
+    ),
+    (
+        (
+            'russian',
+            'russian pop',
+            'russian rock',
+            'russian rap',
+            'russian hip hop',
+            'russisch',
+        ),
+        'Russian',
+    ),
     (('children', 'kids', 'nursery'), 'Pop'),
     (('comedy', 'spoken', 'spoken word', 'audiobook'), 'World'),
     (('oldies', 'adult contemporary', 'soft rock'), 'Pop'),
